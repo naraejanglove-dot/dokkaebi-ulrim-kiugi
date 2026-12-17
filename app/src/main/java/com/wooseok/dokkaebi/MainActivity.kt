@@ -1,8 +1,6 @@
 package com.wooseok.dokkaebi
 
-import android.graphics.BitmapFactory
 import android.os.Bundle
-import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
@@ -38,7 +36,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -79,16 +76,16 @@ private fun StageScreen() {
     var bossSonic by remember { mutableStateOf(false) } // 음파 울림은 보스(7방)만 쓴다
     val questReady = combo >= 50 && bursts >= 1
 
-    val stageBg = rememberBitmap(GameAssets.stageBg)
+    val stageBg = rememberAssetBitmap("stage_bg.b64")
     val heroFrames = listOf(
-        rememberBitmap(GameAssets.hero0), rememberBitmap(GameAssets.hero1),
-        rememberBitmap(GameAssets.hero2), rememberBitmap(GameAssets.hero1)
+        rememberAssetBitmap("hero_0.b64"), rememberAssetBitmap("hero_1.b64"),
+        rememberAssetBitmap("hero_2.b64"), rememberAssetBitmap("hero_1.b64")
     )
-    val purple = rememberBitmap(GameAssets.purple)
-    val mint = rememberBitmap(GameAssets.mint)
-    val pink = rememberBitmap(GameAssets.pink)
-    val battleBg = rememberBitmap(GameAssets.battleBg)
-    val shadow = rememberBitmap(GameAssets.shadow)
+    val purple = rememberAssetBitmap("purple.b64")
+    val mint = rememberAssetBitmap("mint.b64")
+    val pink = rememberAssetBitmap("pink.b64")
+    val battleBg = rememberAssetBitmap("battle_bg.b64")
+    val shadow = rememberAssetBitmap("shadow.b64")
 
     LaunchedEffect(Unit) {
         var start = -1L
@@ -540,7 +537,7 @@ private fun MemberCard(name: String, level: Int, modifier: Modifier) {
 }
 
 @Composable
-private fun rememberBitmap(base64: String): ImageBitmap = remember(base64) {
-    val bytes = Base64.decode(base64, Base64.DEFAULT)
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size).asImageBitmap()
+private fun rememberAssetBitmap(name: String): ImageBitmap {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    return remember(name) { GameAssets.loadBitmap(context, name) }
 }
