@@ -12,8 +12,8 @@ android {
         applicationId = "com.wooseok.dokkaebi"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1-test"
+        versionCode = 5
+        versionName = "0.5-dungeon-battle"
     }
 
     buildTypes {
