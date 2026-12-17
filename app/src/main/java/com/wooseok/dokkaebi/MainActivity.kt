@@ -1,5 +1,6 @@
 package com.wooseok.dokkaebi
 
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -36,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -43,6 +45,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.cos
 import kotlin.math.sin
 
 class MainActivity : ComponentActivity() {
@@ -54,27 +60,56 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun StageScreen() {
-    var frame by remember { mutableIntStateOf(0) }
+    // 상태 저장: 앱을 닫으면 레벨·팬심·재료가 초기화되면 키우기 루프 자체가 끊긴다.
+    // SharedPreferences에 핵심 수치만 저장하고, 공연 퀘스트는 날짜가 바뀌면 새로 시작한다.
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember { context.getSharedPreferences("dokkaebi_save", Context.MODE_PRIVATE) }
+    val today = remember { SimpleDateFormat("yyyyMMdd", Locale.KOREA).format(Date()) }
+    val sameDay = remember { prefs.getString("quest_date", today) == today }
     var timeSec by remember { mutableFloatStateOf(0f) }
-    var combo by remember { mutableIntStateOf(0) }
+    var combo by remember { mutableIntStateOf(if (sameDay) prefs.getInt("combo", 0) else 0) }
     var gauge by remember { mutableIntStateOf(20) } // 0..100 응원 게이지
     var auto by remember { mutableStateOf(false) }
     var burst by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("무대를 탭해서 응원해봐!") }
     var tab by remember { mutableStateOf("공연") }
-    var fans by remember { mutableIntStateOf(12483) } // 팬심: 무대에서 모아 던전 응원 버프로 쓴다
-    var bursts by remember { mutableIntStateOf(0) } // 오늘 공연 퀘스트: 울림 폭발 횟수
-    var questDone by remember { mutableStateOf(false) }
+    var fans by remember { mutableIntStateOf(prefs.getInt("fans", 300)) } // 팬심: 무대에서 모아 동료 강화에 쓴다. 시작값이 크면 강화가 공짜처럼 느껴져 퀘스트 보상(+500)으로 첫 강화를 여는 값으로 둔다
+    var bursts by remember { mutableIntStateOf(if (sameDay) prefs.getInt("bursts", 0) else 0) } // 오늘 공연 퀘스트: 울림 폭발 횟수
+    var questDone by remember { mutableStateOf(sameDay && prefs.getBoolean("quest_done", false)) }
     var inBattle by remember { mutableStateOf(false) }
     var room by remember { mutableIntStateOf(1) }
     var enemyHp by remember { mutableIntStateOf(2400) }
     var battleGauge by remember { mutableIntStateOf(20) }
     var lastDamage by remember { mutableIntStateOf(0) }
     var attacker by remember { mutableIntStateOf(0) }
-    var materials by remember { mutableIntStateOf(0) }
+    var materials by remember { mutableIntStateOf(prefs.getInt("materials", 0)) }
+    var heroLevel by remember { mutableIntStateOf(prefs.getInt("hero_level", 15)) } // 던전 재료로 올리는 실제 성장 수치
+    // 동료 레벨도 실제 수치다. 무대 팬심으로 올려서 그 동료가 때릴 때 데미지에 반영한다.
+    // 예전에는 카드에 13/12/14가 박혀만 있고 강화도 데미지 연결도 없었다.
+    var purpleLevel by remember { mutableIntStateOf(prefs.getInt("purple_level", 13)) }
+    var mintLevel by remember { mutableIntStateOf(prefs.getInt("mint_level", 12)) }
+    var pinkLevel by remember { mutableIntStateOf(prefs.getInt("pink_level", 14)) }
+    val upgradeCost = 3 + (heroLevel - 15) * 2 // 재료 비용은 레벨마다 오른다
+    val atkPercent = 100 + (heroLevel - 15) * 10 // 강화 1레벨 = 공격 +10%
     var victory by remember { mutableStateOf(false) } // 승리 순간: 정면 승리 포즈로 얼굴을 보여준다
     var bossSonic by remember { mutableStateOf(false) } // 음파 울림은 보스(7방)만 쓴다
     val questReady = combo >= 50 && bursts >= 1
+
+    // 핵심 수치가 바뀔 때마다 저장한다. 자동 응원 중 팬심이 자주 바뀌므로 apply()로 비동기 기록한다.
+    LaunchedEffect(fans, materials, heroLevel, purpleLevel, mintLevel, pinkLevel, combo, bursts, questDone) {
+        prefs.edit()
+            .putInt("fans", fans)
+            .putInt("materials", materials)
+            .putInt("hero_level", heroLevel)
+            .putInt("purple_level", purpleLevel)
+            .putInt("mint_level", mintLevel)
+            .putInt("pink_level", pinkLevel)
+            .putInt("combo", combo)
+            .putInt("bursts", bursts)
+            .putBoolean("quest_done", questDone)
+            .putString("quest_date", today)
+            .apply()
+    }
 
     val stageBg = rememberAssetBitmap("stage_bg.b64")
     val heroFrames = listOf(
@@ -86,6 +121,11 @@ private fun StageScreen() {
     val pink = rememberAssetBitmap("pink.b64")
     val battleBg = rememberAssetBitmap("battle_bg.b64")
     val shadow = rememberAssetBitmap("shadow.b64")
+    // 전투 전용 3/4 스프라이트: 몸은 우상단 적을 향하고 얼굴은 3/4로 보인다 (뒤통수 아님)
+    val heroBattle = rememberAssetBitmap("hero_battle.b64")
+    val purpleBattle = rememberAssetBitmap("purple_battle.b64")
+    val mintBattle = rememberAssetBitmap("mint_battle.b64")
+    val pinkBattle = rememberAssetBitmap("pink_battle.b64")
 
     LaunchedEffect(Unit) {
         var start = -1L
@@ -96,11 +136,14 @@ private fun StageScreen() {
             }
         }
     }
-    LaunchedEffect(Unit) {
-        // 4프레임만으로는 끊겨 보인다. 프레임 교체는 150ms로 빠르게 하고,
-        // 프레임 사이에는 아래 graphicsLayer의 연속 움직임(통통·기울기·눌림)으로 이어 붙인다.
-        while (true) { delay(150); frame = (frame + 1) % heroFrames.size }
-    }
+    // 춤 프레임은 별도 delay 루프로 돌리지 않는다. delay 루프와 프레임 시계가
+    // 따로 놀면 박자가 서서히 어긋나 프레임 교체 순간에 몸이 튀어 보인다.
+    // 프레임 번호와 아래 연속 움직임(점프·기울기·눌림)을 같은 timeSec에서 뽑는다.
+    // 한 사이클 0.56초: 프레임당 0.14초, 0=착지 1=스텝 2=점프 정점 3(=1)=내려오기.
+    val danceCycle = (timeSec % 0.56f) / 0.56f // 0..1
+    val frame = (danceCycle * heroFrames.size).toInt().coerceIn(0, heroFrames.size - 1)
+    // 점프 높이 0..1. 정점(1.0)이 점프 프레임(2번, 사이클 0.5~0.75)의 한가운데 0.625에 온다.
+    val heroHop = 0.5f - 0.5f * cos((danceCycle - 0.125f) * 6.2832f)
     LaunchedEffect(auto) {
         while (auto) {
             delay(650)
@@ -129,31 +172,45 @@ private fun StageScreen() {
                 bossSonic = false
                 continue
             }
+            if (enemyHp <= 0) continue // 승리 처리는 아래 LaunchedEffect가 맡는다
             attacker = turn % 4
             val crit = turn % 4 == 0
             var dmg = 180 + (turn * 37) % 160
             if (crit) dmg *= 3
             if (questDone) dmg = dmg * 120 / 100
+            dmg = dmg * atkPercent / 100
+            // 동료가 때리는 턴에는 그 동료 레벨만큼 더 세진다 (시작 레벨 대비 +10%/레벨, 도연 강화와 같은 폭).
+            // 주인공 턴(attacker 0)은 위 atkPercent가 이미 반영하므로 겹치지 않는다.
+            dmg = when (attacker) {
+                1 -> dmg * (100 + (purpleLevel - 13) * 10) / 100
+                2 -> dmg * (100 + (mintLevel - 12) * 10) / 100
+                3 -> dmg * (100 + (pinkLevel - 14) * 10) / 100
+                else -> dmg
+            }
             lastDamage = dmg
             enemyHp -= dmg
             battleGauge = minOf(100, battleGauge + 9)
-            if (enemyHp <= 0) {
-                materials += room
-                fans += 30
-                // 전투 중엔 대각 뒷모습, 승리 순간에만 정면 승리 포즈로 얼굴을 보여준다 (적 제외)
-                victory = true
-                delay(2000)
-                victory = false
-                if (room >= 7) {
-                    inBattle = false
-                    notice = "궁궐 던전 클리어! 방망이 재료 +$materials · 팬심 +210"
-                    room = 1
-                } else {
-                    room += 1
-                    notice = "${room - 1}방 클리어! 다음 방으로 이동"
-                }
-                enemyHp = 2400 + room * 500
+        }
+    }
+    // 적 처치 처리: 자동전투·구슬·울림 폭발 어느 쪽으로 잡아도 같은 경로로 보상/승리 포즈/다음 방.
+    // 예전에는 자동전투 틱 안에서만 검사해서 구슬로 잡으면 최대 0.9초 늦고 한 대를 더 맞혔다.
+    LaunchedEffect(enemyHp, inBattle) {
+        if (inBattle && enemyHp <= 0 && !victory) {
+            materials += room
+            fans += 30
+            // 전투 중엔 대각 3/4, 승리 순간에만 정면 승리 포즈로 얼굴을 보여준다 (적 제외)
+            victory = true
+            delay(2000)
+            victory = false
+            if (room >= 7) {
+                inBattle = false
+                notice = "궁궐 던전 클리어! 시장에서 재료로 도연을 강화해봐"
+                room = 1
+            } else {
+                room += 1
+                notice = "${room - 1}방 클리어! 다음 방으로 이동"
             }
+            enemyHp = 2400 + room * 500
         }
     }
 
@@ -162,6 +219,33 @@ private fun StageScreen() {
         fans += 3
         gauge = minOf(100, gauge + 4)
         notice = "♥ 응원 팡팡! 팬심 +3"
+    }
+
+    // 도연 강화는 시장·키우기 두 곳에서 같은 규칙으로 쓴다. 한쪽만 고쳐 규칙이 갈라지지 않게 함수 하나로 둔다.
+    fun upgradeHero() {
+        if (materials >= upgradeCost) {
+            materials -= upgradeCost
+            heroLevel += 1
+            notice = "도연 Lv.$heroLevel! 공격력 ${atkPercent + 10}%가 됐어"
+        } else {
+            notice = "재료가 ${upgradeCost - materials}개 부족해. 던전 방을 깨면 방 번호만큼 받아"
+        }
+    }
+
+    // 팬심 소비처: 동료 강화. 무대에서 모은 팬심이 던전 데미지로 돌아오는 고리다.
+    // 비용은 500부터 레벨마다 +250. 팬심 획득(응원 +3, 자동 +2/0.65초, 퀘스트 +500)에 맞춘 값이다.
+    fun companionCost(level: Int, startLevel: Int) = 500 + (level - startLevel) * 250
+    fun upgradeCompanion(name: String) {
+        val level = when (name) { "보라" -> purpleLevel; "초록" -> mintLevel; else -> pinkLevel }
+        val start = when (name) { "보라" -> 13; "초록" -> 12; else -> 14 }
+        val cost = companionCost(level, start)
+        if (fans >= cost) {
+            fans -= cost
+            when (name) { "보라" -> purpleLevel += 1; "초록" -> mintLevel += 1; else -> pinkLevel += 1 }
+            notice = "$name Lv.${level + 1}! 팬심 -$cost, 전투 데미지 +10%"
+        } else {
+            notice = "팬심이 ${cost - fans} 부족해. 무대에서 응원해 모아봐"
+        }
     }
 
     Box(Modifier.fillMaxSize().background(Color(0xFF160B33))) {
@@ -174,13 +258,29 @@ private fun StageScreen() {
         // 무대 탭 영역 (하단 UI보다 먼저 그려져 버튼이 우선함)
         Box(Modifier.fillMaxSize().clickable { cheer() })
 
-        // 동료 3명 (뒷줄, 박자 맞춰 통통)
-        Companion(purple, Alignment.BottomStart, 0, 238, timeSec, 0f)
-        Companion(mint, Alignment.BottomStart, 74, 252, timeSec, 2.1f)
-        Companion(pink, Alignment.BottomEnd, 0, 238, timeSec, 4.2f)
+        // 동료 3명 대형: 하랑 왼쪽, 보라 오른쪽 뒤, 초록 오른쪽 앞(작게).
+        // 예전 대형(보라·초록 왼쪽 겹침, 전원 178dp)은 초록이 주인공 뒤에 가려 얼굴이 안 보였다.
+        // 합성 미리보기로 네 명 얼굴이 다 보이는지 확인한 배치다.
+        Companion(pink, Alignment.BottomStart, -8, 234, 152, timeSec, 4.2f)
+        Companion(purple, Alignment.BottomEnd, -10, 266, 152, timeSec, 0f)
+        Companion(mint, Alignment.BottomEnd, -3, 198, 130, timeSec, 2.1f)
 
+        // 주인공 접지 그림자: 점프가 높을수록 작고 옅어져 발이 바닥에서 떨어진 게 읽힌다
+        Box(
+            Modifier.align(Alignment.BottomCenter)
+                .padding(bottom = 190.dp)
+                .width(112.dp).height(14.dp)
+                .graphicsLayer {
+                    scaleX = 1f - heroHop * 0.28f
+                    alpha = 1f - heroHop * 0.45f
+                }
+                .clip(RoundedCornerShape(50))
+                .background(Color.Black.copy(alpha = 0.38f))
+        )
         // 주인공 프레임 애니메이션 (앞줄 중앙)
-        // 프레임 교체 사이를 연속 움직임으로 메워 GIF처럼 뚝뚝 끊기지 않게 한다.
+        // 상자 너비 240dp가 중요하다: 점프 프레임(hero_2, 460x509)은 다른 프레임(높이 620)보다
+        // 가로로 넓어서, 너비 210dp 상자에서는 Fit이 높이를 262->232dp로 줄여 몸이 작아지고
+        // 발이 15dp 떠 프레임마다 튀었다. 240dp면 세 프레임 모두 높이 262dp·발 위치 동일.
         Image(
             bitmap = heroFrames[frame],
             contentDescription = "도연 춤",
@@ -188,13 +288,15 @@ private fun StageScreen() {
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 196.dp)
                 .height(262.dp)
-                .width(210.dp)
+                .width(240.dp)
                 .graphicsLayer {
-                    val beat = sin(timeSec * 12.56f) // 박자마다 통통
-                    translationY = -kotlin.math.abs(beat) * 14f
-                    rotationZ = sin(timeSec * 6.28f) * 2.5f
-                    scaleY = 1f - kotlin.math.abs(beat) * 0.03f
-                    scaleX = 1f + kotlin.math.abs(beat) * 0.02f
+                    // 회전·눌림의 기준을 발밑(아래 가운데)으로 둬 발이 바닥에서 미끄러지지 않게 한다
+                    transformOrigin = TransformOrigin(0.5f, 1f)
+                    translationY = -heroHop * 16f
+                    rotationZ = sin(danceCycle * 6.2832f) * 2.5f
+                    // 착지(hop=0) 순간 눌리고 점프 정점에서 원래대로: 프레임 사이를 잇는 눌림
+                    scaleY = 1f - (1f - heroHop) * 0.035f
+                    scaleX = 1f + (1f - heroHop) * 0.02f
                 },
             contentScale = ContentScale.Fit
         )
@@ -237,7 +339,9 @@ private fun StageScreen() {
                 "팬심 ♥$fans · 주간 연습 랭킹 7위 (실유저 랭킹은 서버 붙일 때)",
                 color = Color(0xFFC8BEFF), fontSize = 11.sp
             )
-            Text("v0.5 던전 전투", color = Color.White.copy(alpha = 0.6f), fontSize = 10.sp)
+            Text("① 응원해 팬심·버프 → ② 시장에서 던전 → ③ 재료·팬심으로 강화",
+                color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text("v0.9 저장 · 앱을 닫아도 레벨·팬심 유지", color = Color.White.copy(alpha = 0.6f), fontSize = 10.sp)
         }
         Text(
             notice,
@@ -280,10 +384,10 @@ private fun StageScreen() {
             }
             Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MemberCard("도연", 15, Modifier.weight(1f))
-                MemberCard("보라", 13, Modifier.weight(1f))
-                MemberCard("초록", 12, Modifier.weight(1f))
-                MemberCard("하랑", 14, Modifier.weight(1f))
+                MemberCard("도연", heroLevel, Modifier.weight(1f))
+                MemberCard("보라", purpleLevel, Modifier.weight(1f))
+                MemberCard("초록", mintLevel, Modifier.weight(1f))
+                MemberCard("하랑", pinkLevel, Modifier.weight(1f))
             }
             Spacer(Modifier.height(6.dp))
             Row(Modifier.fillMaxWidth()) {
@@ -300,14 +404,95 @@ private fun StageScreen() {
                             .clickable {
                                 tab = label
                                 notice = when (label) {
+                                    "홈" -> "지금 할 일을 한눈에 보여줘"
+                                    "키우기" -> "재료로 도연을 강화할 수 있어"
                                     "공연" -> "공연 화면이야. 응원해서 팬심을 모아봐"
                                     "시장" -> "도깨비 시장에서 준비하고 던전으로 출발해"
-                                    else -> "$label 화면은 다음 단계에서 열려"
+                                    else -> "함께하는 동료를 확인해봐"
                                 }
                             }
                             .padding(vertical = 6.dp)
                     )
                 }
+            }
+        }
+
+        // 홈·키우기·도감은 안내 문구만 있는 가짜 탭이 아니다. 실제 수치와 실제 동작만 보여준다.
+        if (tab == "홈") {
+            InfoPanel("홈", { tab = "공연" }) {
+                Text(
+                    "팬심 ♥$fans · 방망이 재료 ${materials}개\n" +
+                        "도연 Lv.$heroLevel (공격력 ${atkPercent}%)\n" +
+                        "공연 퀘스트: " + when {
+                            questDone -> "완료 · 던전 응원 버프 +20% 받는 중"
+                            questReady -> "달성! 공연 화면에서 보상 받기"
+                            else -> "콤보 ${minOf(combo, 50)}/50 · 울림 폭발 ${minOf(bursts, 1)}/1"
+                        },
+                    color = Color(0xFFE6DEFF), fontSize = 14.sp, textAlign = TextAlign.Center
+                )
+                Text("앱을 닫아도 팬심·재료·레벨은 저장돼",
+                    color = Color(0xFFBEB4DC), fontSize = 12.sp)
+                Spacer(Modifier.height(14.dp))
+                // 지금 상태에 맞는 다음 행동 하나만 크게 보여준다 (10초 안에 읽히는 동선)
+                when {
+                    !questDone -> ActionButton("공연 퀘스트 하러 가기", Color(0xFFFF5AA0), Modifier.fillMaxWidth()) { tab = "공연" }
+                    materials >= upgradeCost -> ActionButton("재료로 도연 강화하러 가기", Color(0xFF6CE8A8), Modifier.fillMaxWidth()) { tab = "키우기" }
+                    else -> ActionButton("시장에서 던전 출발하기", Color(0xFFFFB450), Modifier.fillMaxWidth()) { tab = "시장" }
+                }
+            }
+        }
+
+        if (tab == "키우기") {
+            InfoPanel("키우기", { tab = "공연" }) {
+                Text(
+                    "도연 Lv.$heroLevel · 공격력 ${atkPercent}% · 재료 ${materials}개\n" +
+                        "팬심 ♥$fans 보유 · 동료 강화 = 데미지 +10%",
+                    color = Color(0xFFE6DEFF), fontSize = 14.sp, textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(14.dp))
+                ActionButton(
+                    if (materials >= upgradeCost) "도연 강화 Lv.$heroLevel→${heroLevel + 1} · 재료 ${upgradeCost}개 (+10%)"
+                    else "도연 강화 재료 ${materials}/${upgradeCost}개 (던전에서 모아)",
+                    if (materials >= upgradeCost) Color(0xFF6CE8A8) else Color(0xFF8A7FB8),
+                    Modifier.fillMaxWidth()
+                ) { upgradeHero() }
+                // 동료 강화: 무대 팬심을 쓰는 곳. 올리면 카드·도감 레벨과 전투 데미지가 같이 오른다.
+                listOf(
+                    Triple("보라", purpleLevel, 13),
+                    Triple("초록", mintLevel, 12),
+                    Triple("하랑", pinkLevel, 14)
+                ).forEach { (name, level, start) ->
+                    Spacer(Modifier.height(8.dp))
+                    val cost = companionCost(level, start)
+                    ActionButton(
+                        if (fans >= cost) "$name 강화 Lv.$level→${level + 1} · 팬심 ${cost} (+10%)"
+                        else "$name 강화 팬심 $fans/${cost} (무대에서 모아)",
+                        if (fans >= cost) Color(0xFFFF9EC7) else Color(0xFF8A7FB8),
+                        Modifier.fillMaxWidth()
+                    ) { upgradeCompanion(name) }
+                }
+            }
+        }
+
+        if (tab == "도감") {
+            InfoPanel("도감", { tab = "공연" }) {
+                // 보유한 멤버만 보여준다. 총 동료 수·획득 방식은 아직 확정이 아니라 숫자로 박지 않는다.
+                listOf(
+                    "도연" to heroLevel, "보라" to purpleLevel, "초록" to mintLevel, "하랑" to pinkLevel
+                ).forEach { (name, level) ->
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp)).background(Color(0xFF37235F))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(name, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text("Lv.$level · 함께 공연·전투 중", color = Color(0xFFC8BEFF), fontSize = 13.sp)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                }
+                Text("새 동료는 스토리·던전·뽑기로 만나는 방향으로 준비 중",
+                    color = Color(0xFFBEB4DC), fontSize = 12.sp)
             }
         }
 
@@ -331,6 +516,13 @@ private fun StageScreen() {
                 ActionButton("궁궐 던전 출발 (1~7방)", Color(0xFF5AC8FF), Modifier.fillMaxWidth()) {
                     inBattle = true
                 }
+                Spacer(Modifier.height(8.dp))
+                ActionButton(
+                    if (materials >= upgradeCost) "도연 강화 Lv.$heroLevel→${heroLevel + 1} · 재료 ${upgradeCost}개 (+10%)"
+                    else "도연 강화 재료 ${materials}/${upgradeCost}개 (던전에서 모아)",
+                    if (materials >= upgradeCost) Color(0xFF6CE8A8) else Color(0xFF8A7FB8),
+                    Modifier.fillMaxWidth()
+                ) { upgradeHero() }
                 Spacer(Modifier.height(8.dp))
                 ActionButton("공연으로 돌아가기", Color(0xFFFF5AA0), Modifier.fillMaxWidth()) {
                     tab = "공연"
@@ -362,13 +554,13 @@ private fun StageScreen() {
                         color = Color(0xFFFFD25A), fontSize = 12.sp)
                 }
                 // 대각 대립(세로 화면): 아군은 좌하단 전경, 몬스터는 우상단 중경.
-                // 아군 스프라이트는 우상단을 향한 3/4 뒷모습, 몬스터는 좌하단을 향한 3/4 앞모습으로 그려야 한다.
-                // (현재 정면 스프라이트는 방향 에셋 교체 전까지의 자리표시자다. battle_diagonal_preview_v3 참고)
+                // 아군은 전투 전용 3/4 스프라이트(몸은 우상단 적 방향, 얼굴은 3/4로 보임)를 쓴다.
+                // 정면 스프라이트는 무대·승리 포즈 전용으로 남긴다. 좌우 반전하면 방향이 깨지므로 flip 없음.
                 // 뒤쪽 동료일수록 위쪽·작게, 앞쪽 주인공일수록 아래쪽·크게 둬 원근을 맞춘다.
-                BattleUnit(purple, 2, 330, 118, attacker == 1, true, timeSec, 0f)
-                BattleUnit(mint, 58, 356, 112, attacker == 2, true, timeSec, 2.1f)
-                BattleUnit(pink, 112, 306, 122, attacker == 3, false, timeSec, 4.2f)
-                BattleUnit(heroFrames[frame], 18, 198, 176, attacker == 0, false, timeSec, 1f)
+                BattleUnit(purpleBattle, 2, 330, 118, attacker == 1, timeSec, 0f)
+                BattleUnit(mintBattle, 58, 356, 112, attacker == 2, timeSec, 2.1f)
+                BattleUnit(pinkBattle, 112, 306, 122, attacker == 3, timeSec, 4.2f)
+                BattleUnit(heroBattle, 18, 198, 176, attacker == 0, timeSec, 1f)
                 if (!victory) {
                 // 몬스터: 우상단이지만 아군 얼굴이 가려지지 않게 살짝 내렸다 (400dp -> 348dp)
                 Column(Modifier.align(Alignment.BottomEnd).padding(bottom = 348.dp, end = 12.dp),
@@ -438,29 +630,34 @@ private fun StageScreen() {
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.size(46.dp).clip(RoundedCornerShape(23.dp)).background(color)
                                     .clickable {
-                                        val dmg = if (questDone) 360 else 300
+                                        if (victory || enemyHp <= 0) return@clickable
+                                        val dmg = (if (questDone) 360 else 300) * atkPercent / 100
                                         lastDamage = dmg; enemyHp -= dmg
                                         battleGauge = minOf(100, battleGauge + 6)
                                         notice = "$label 구슬 울림 파동! $dmg"
                                     }.padding(top = 12.dp))
                         }
                         ActionButton("울림 폭발", Color(0xFFFF5AA0), Modifier.weight(1f)) {
-                            if (battleGauge >= 100) {
-                                battleGauge = 0; lastDamage = 1500; enemyHp -= 1500
-                                notice = "울림 폭발! 1500"
+                            if (victory || enemyHp <= 0) {
+                                // 승리 포즈 중에는 게이지를 쓰지 않는다
+                            } else if (battleGauge >= 100) {
+                                val dmg = 1500 * atkPercent / 100
+                                battleGauge = 0; lastDamage = dmg; enemyHp -= dmg
+                                notice = "울림 폭발! $dmg"
                             } else notice = "울림 게이지를 100%까지 채워봐"
                         }
                     }
                     Spacer(Modifier.height(8.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MemberCard("도연", 15, Modifier.weight(1f))
-                        MemberCard("보라", 13, Modifier.weight(1f))
-                        MemberCard("초록", 12, Modifier.weight(1f))
-                        MemberCard("하랑", 14, Modifier.weight(1f))
+                        MemberCard("도연", heroLevel, Modifier.weight(1f))
+                        MemberCard("보라", purpleLevel, Modifier.weight(1f))
+                        MemberCard("초록", mintLevel, Modifier.weight(1f))
+                        MemberCard("하랑", pinkLevel, Modifier.weight(1f))
                     }
                     Spacer(Modifier.height(6.dp))
                     ActionButton("시장으로 돌아가기", Color(0xFFFFB450), Modifier.fillMaxWidth()) {
-                        inBattle = false; tab = "시장"
+                        inBattle = false; tab = "시장"; victory = false; bossSonic = false
+                        if (enemyHp <= 0) enemyHp = 2400 + room * 500
                     }
                 }
             }
@@ -470,15 +667,21 @@ private fun StageScreen() {
 
 @Composable
 private fun BattleUnit(bitmap: ImageBitmap, xDp: Int, bottomDp: Int, sizeDp: Int,
-                       lunging: Boolean, flip: Boolean, timeSec: Float, phase: Float) {
+                       lunging: Boolean, timeSec: Float, phase: Float) {
     Box(Modifier.fillMaxSize()) {
+        // 접지 그림자: 캐릭터가 떠 보이지 않게 발밑에 타원을 깐다
+        Box(Modifier.align(Alignment.BottomStart)
+            .offset(x = (xDp + if (lunging) 30 else 0 + sizeDp / 8).dp)
+            .padding(bottom = (bottomDp - 4).dp)
+            .width((sizeDp * 9 / 16).dp).height(13.dp)
+            .clip(RoundedCornerShape(50))
+            .background(Color.Black.copy(alpha = 0.38f)))
         Image(bitmap = bitmap, contentDescription = null,
             modifier = Modifier.align(Alignment.BottomStart)
                 .offset(x = (xDp + if (lunging) 30 else 0).dp)
                 .padding(bottom = bottomDp.dp)
                 .height(sizeDp.dp).width((sizeDp * 3 / 4).dp)
                 .graphicsLayer {
-                    scaleX = if (flip) -1f else 1f
                     // 돌진은 우상단 몬스터를 향해 대각선으로: 오른쪽 + 위쪽
                     translationY = sin(timeSec * 6.28f + phase) * 6f - if (lunging) 26f else 0f
                 },
@@ -487,8 +690,28 @@ private fun BattleUnit(bitmap: ImageBitmap, xDp: Int, bottomDp: Int, sizeDp: Int
 }
 
 @Composable
-private fun Companion(bitmap: ImageBitmap, align: Alignment, xDp: Int, bottomDp: Int, timeSec: Float, phase: Float) {
+private fun Companion(bitmap: ImageBitmap, align: Alignment, xDp: Int, bottomDp: Int, sizeDp: Int, timeSec: Float, phase: Float) {
+    // 동료는 정지 이미지 1장이라 위아래로만 오르내리면 그림째 떠다니는 것처럼 보인다.
+    // 발밑 기준 기울기·눌림·좌우 흔들림과 접지 그림자를 같이 줘 춤추는 몸으로 읽히게 한다.
+    // 상자 너비는 높이의 150/178 비율: 초록(mint, 460x550)은 다른 동료(높이 620)보다 넓어
+    // 좁은 상자에서는 Fit이 높이를 줄여 발이 떠 있었다. 이 비율이면 전원 표시 높이=sizeDp 동일.
+    val hop = 0.5f - 0.5f * cos(timeSec * 11.22f + phase) // 주인공과 같은 0.56초 박자, 위상만 다르게
+    val boxW = sizeDp * 150 / 178
+    val shadowW = 84 * sizeDp / 178
+    val shadowX = if (align == Alignment.BottomEnd) xDp - (boxW - shadowW) / 2 else xDp + (boxW - shadowW) / 2
     Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier.align(align)
+                .offset(x = shadowX.dp)
+                .padding(bottom = (bottomDp - 6).dp)
+                .width(shadowW.dp).height(11.dp)
+                .graphicsLayer {
+                    scaleX = 1f - hop * 0.28f
+                    alpha = 1f - hop * 0.45f
+                }
+                .clip(RoundedCornerShape(50))
+                .background(Color.Black.copy(alpha = 0.38f))
+        )
         Image(
             bitmap = bitmap,
             contentDescription = null,
@@ -496,11 +719,37 @@ private fun Companion(bitmap: ImageBitmap, align: Alignment, xDp: Int, bottomDp:
                 .align(align)
                 .offset(x = xDp.dp)
                 .padding(bottom = bottomDp.dp)
-                .height(178.dp)
-                .width(132.dp)
-                .graphicsLayer { translationY = sin(timeSec * 6.28f + phase) * 9f },
+                .height(sizeDp.dp)
+                .width(boxW.dp)
+                .graphicsLayer {
+                    transformOrigin = TransformOrigin(0.5f, 1f)
+                    translationY = -hop * 11f
+                    translationX = sin(timeSec * 5.61f + phase) * 4f
+                    rotationZ = sin(timeSec * 5.61f + phase) * 3f
+                    scaleY = 1f - (1f - hop) * 0.03f
+                    scaleX = 1f + (1f - hop) * 0.018f
+                },
             contentScale = ContentScale.Fit
         )
+    }
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.InfoPanel(
+    title: String, onClose: () -> Unit, content: @Composable () -> Unit
+) {
+    Column(
+        Modifier.align(Alignment.Center).fillMaxWidth().padding(horizontal = 22.dp)
+            .background(Color(0xF21B1035), RoundedCornerShape(20.dp))
+            .border(2.dp, Color(0xFF966EFF), RoundedCornerShape(20.dp))
+            .padding(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(title, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(8.dp))
+        content()
+        Spacer(Modifier.height(12.dp))
+        ActionButton("공연으로 돌아가기", Color(0xFFFF5AA0), Modifier.fillMaxWidth()) { onClose() }
     }
 }
 
