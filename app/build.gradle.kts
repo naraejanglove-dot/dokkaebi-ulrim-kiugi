@@ -12,8 +12,8 @@ android {
         applicationId = "com.wooseok.dokkaebi"
         minSdk = 26
         targetSdk = 36
-        versionCode = 13
-        versionName = "0.13-sound-toggle"
+        versionCode = 15
+        versionName = "0.15-companion-dance"
     }
 
     buildTypes {
