@@ -1,6 +1,9 @@
 package com.wooseok.dokkaebi
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -35,7 +38,9 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -49,6 +54,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.sin
 
 class MainActivity : ComponentActivity() {
@@ -78,10 +84,18 @@ private fun StageScreen() {
     var questDone by remember { mutableStateOf(sameDay && prefs.getBoolean("quest_done", false)) }
     var inBattle by remember { mutableStateOf(false) }
     var room by remember { mutableIntStateOf(1) }
-    var enemyHp by remember { mutableIntStateOf(2400) }
+    // 1방 최대 HP는 2400+1*500=2900이다. 예전 초기값 2400이라 HP 바가 처음부터 83%로 보였다.
+    var enemyHp by remember { mutableIntStateOf(2900) }
+    // HP 바 잔상: 실제 HP는 즉시 꺾이고, 노란 잔상 바가 0.45초에 걸쳐 따라 줄어
+    // 방금 얼마나 깎였는지 읽힌다. 잔상이 없으면 큰 데미지도 바 변화로 체감이 안 된다.
+    var ghostHp by remember { mutableFloatStateOf(2900f) }
     var battleGauge by remember { mutableIntStateOf(20) }
     var lastDamage by remember { mutableIntStateOf(0) }
-    var attacker by remember { mutableIntStateOf(0) }
+    var lastCrit by remember { mutableStateOf(false) }
+    // 타격 순간(프레임 시계). 데미지 팝·적 피격 반응·공격자 돌진을 전부 이 값에서 뽑아야
+    // 서로 어긋나지 않는다. 예전에는 데미지 숫자가 고정 표시되고 적 반응이 없어 타격감이 없었다.
+    var hitTime by remember { mutableFloatStateOf(-10f) }
+    var attacker by remember { mutableIntStateOf(-1) } // -1 = 돌진 중인 아군 없음(구슬 개입 등)
     var materials by remember { mutableIntStateOf(prefs.getInt("materials", 0)) }
     var heroLevel by remember { mutableIntStateOf(prefs.getInt("hero_level", 15)) } // 던전 재료로 올리는 실제 성장 수치
     // 동료 레벨도 실제 수치다. 무대 팬심으로 올려서 그 동료가 때릴 때 데미지에 반영한다.
@@ -93,10 +107,21 @@ private fun StageScreen() {
     val atkPercent = 100 + (heroLevel - 15) * 10 // 강화 1레벨 = 공격 +10%
     var victory by remember { mutableStateOf(false) } // 승리 순간: 정면 승리 포즈로 얼굴을 보여준다
     var bossSonic by remember { mutableStateOf(false) } // 음파 울림은 보스(7방)만 쓴다
+    // 효과음 토글: 미디어 볼륨과 별개로 앱 안에서 끌 수 있어야 한다(밤·공공장소).
+    // 저장해 재실행해도 유지하고, Sfx.enabled에 바로 반영해 다음 타격부터 적용된다.
+    var soundOn by remember { mutableStateOf(prefs.getBoolean("sound_on", true)) }
     val questReady = combo >= 50 && bursts >= 1
 
+    // Sfx는 object라 Compose 상태를 직접 못 읽는다. 상태가 바뀔 때마다 동기화한다.
+    LaunchedEffect(soundOn) { Sfx.enabled = soundOn }
+    fun toggleSound() {
+        soundOn = !soundOn
+        Sfx.enabled = soundOn // LaunchedEffect를 기다리지 않고 즉시 반영
+        notice = if (soundOn) "효과음 켰어" else "효과음 껐어 (저장돼서 다음에도 유지돼)"
+    }
+
     // 핵심 수치가 바뀔 때마다 저장한다. 자동 응원 중 팬심이 자주 바뀌므로 apply()로 비동기 기록한다.
-    LaunchedEffect(fans, materials, heroLevel, purpleLevel, mintLevel, pinkLevel, combo, bursts, questDone) {
+    LaunchedEffect(fans, materials, heroLevel, purpleLevel, mintLevel, pinkLevel, combo, bursts, questDone, soundOn) {
         prefs.edit()
             .putInt("fans", fans)
             .putInt("materials", materials)
@@ -107,6 +132,7 @@ private fun StageScreen() {
             .putInt("combo", combo)
             .putInt("bursts", bursts)
             .putBoolean("quest_done", questDone)
+            .putBoolean("sound_on", soundOn)
             .putString("quest_date", today)
             .apply()
     }
@@ -166,6 +192,7 @@ private fun StageScreen() {
             // 보스(7방)만 음파 울림 공격: 울림 게이지를 깎아 개입 타이밍을 흔든다
             if (room >= 7 && turn % 3 == 0) {
                 bossSonic = true
+                Sfx.boss()
                 battleGauge = maxOf(0, battleGauge - 25)
                 notice = "보스 음파 울림! 울림 게이지 -25%"
                 delay(900)
@@ -174,7 +201,9 @@ private fun StageScreen() {
             }
             if (enemyHp <= 0) continue // 승리 처리는 아래 LaunchedEffect가 맡는다
             attacker = turn % 4
-            val crit = turn % 4 == 0
+            // 치명타를 공격자 주기와 같은 4로 잡으면 주인공 턴에만 치명타가 뜬다(동료는 영원히 없음).
+            // 5턴 주기로 어긋나게 둬 네 명 모두 돌아가며 치명타를 낸다.
+            val crit = turn % 5 == 3
             var dmg = 180 + (turn * 37) % 160
             if (crit) dmg *= 3
             if (questDone) dmg = dmg * 120 / 100
@@ -188,6 +217,9 @@ private fun StageScreen() {
                 else -> dmg
             }
             lastDamage = dmg
+            lastCrit = crit
+            hitTime = timeSec
+            Sfx.hit(crit) // 타격음은 팝·피격 반응과 같은 순간에 나야 타격감이 붙는다
             enemyHp -= dmg
             battleGauge = minOf(100, battleGauge + 9)
         }
@@ -200,6 +232,7 @@ private fun StageScreen() {
             fans += 30
             // 전투 중엔 대각 3/4, 승리 순간에만 정면 승리 포즈로 얼굴을 보여준다 (적 제외)
             victory = true
+            Sfx.victory()
             delay(2000)
             victory = false
             if (room >= 7) {
@@ -211,6 +244,21 @@ private fun StageScreen() {
                 notice = "${room - 1}방 클리어! 다음 방으로 이동"
             }
             enemyHp = 2400 + room * 500
+        }
+    }
+
+    // 잔상 바 애니메이션: HP가 늘면(다음 방) 즉시 맞추고, 줄면 0.45초에 걸쳐 따라간다.
+    // 새 타격이 오면 이 효과가 재시작돼 현재 잔상 위치에서 다시 이어진다.
+    LaunchedEffect(enemyHp) {
+        val target = maxOf(enemyHp, 0).toFloat()
+        if (target >= ghostHp) {
+            ghostHp = target
+        } else {
+            val start = ghostHp
+            for (i in 1..15) {
+                delay(30)
+                ghostHp = start + (target - start) * i / 15f
+            }
         }
     }
 
@@ -315,6 +363,7 @@ private fun StageScreen() {
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Pill("♥ 응원 $gauge%")
+            SoundToggle(soundOn) { toggleSound() }
             Pill("콤보 x$combo")
         }
         Column(
@@ -341,7 +390,7 @@ private fun StageScreen() {
             )
             Text("① 응원해 팬심·버프 → ② 시장에서 던전 → ③ 재료·팬심으로 강화",
                 color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-            Text("v0.9 저장 · 앱을 닫아도 레벨·팬심 유지", color = Color.White.copy(alpha = 0.6f), fontSize = 10.sp)
+            Text("v0.13 효과음 토글 · 상단에서 바로 끄고 켜기", color = Color.White.copy(alpha = 0.6f), fontSize = 10.sp)
         }
         Text(
             notice,
@@ -368,6 +417,7 @@ private fun StageScreen() {
                         }
                         gauge >= 100 -> {
                             gauge = 0; burst = true; bursts += 1; combo += 25; fans += 50
+                            Sfx.burst()
                             notice = "울림 폭발! 콤보 +25 · 팬심 +50"
                         }
                         else -> notice = "게이지를 100%까지 채워봐 (${gauge}%)"
@@ -477,21 +527,32 @@ private fun StageScreen() {
         if (tab == "도감") {
             InfoPanel("도감", { tab = "공연" }) {
                 // 보유한 멤버만 보여준다. 총 동료 수·획득 방식은 아직 확정이 아니라 숫자로 박지 않는다.
+                // 설정: 주인공은 도깨비왕의 아들, 시작 동료 3명은 인간 세계에서 만난 인간 친구(울림 각성).
+                // 스토리 합류 동료는 도깨비로 가는 방향이며, 아직 합류 전이라 도감에 넣지 않는다.
                 listOf(
-                    "도연" to heroLevel, "보라" to purpleLevel, "초록" to mintLevel, "하랑" to pinkLevel
-                ).forEach { (name, level) ->
-                    Row(
+                    CompanionInfo("도연", heroLevel, "도깨비 · 왕자", "무대 센터 · 울림파 공격", "울림 폭발"),
+                    CompanionInfo("보라", purpleLevel, "인간 · 울림 각성", "메인 댄서 · 근접 연타", "별빛 스텝"),
+                    CompanionInfo("초록", mintLevel, "인간 · 울림 각성", "음향·서브 보컬 · 원거리 견제", "공명 튜닝"),
+                    CompanionInfo("하랑", pinkLevel, "인간 · 울림 각성", "응원·팬심 · 힐·버프", "하트 응원")
+                ).forEach { info ->
+                    Column(
                         Modifier.fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp)).background(Color(0xFF37235F))
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
                     ) {
-                        Text(name, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                        Text("Lv.$level · 함께 공연·전투 중", color = Color(0xFFC8BEFF), fontSize = 13.sp)
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(info.name, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            Text("Lv.${info.level}", color = Color(0xFFC8BEFF), fontSize = 13.sp)
+                        }
+                        Text("${info.species} · ${info.role}", color = Color(0xFFE6DEFF), fontSize = 13.sp)
+                        Text("스킬: ${info.skill}", color = Color(0xFFFF9EC7), fontSize = 13.sp)
                     }
                     Spacer(Modifier.height(6.dp))
                 }
-                Text("새 동료는 스토리·던전·뽑기로 만나는 방향으로 준비 중",
+                Text("새 동료는 스토리(도깨비)·뽑기(인간)로 만나는 방향으로 준비 중",
                     color = Color(0xFFBEB4DC), fontSize = 12.sp)
             }
         }
@@ -537,12 +598,17 @@ private fun StageScreen() {
 
         if (inBattle) {
             val enemyMax = 2400 + room * 500
+            // 마지막 타격 후 지난 시간. 팝·피격·돌진이 같은 값을 공유한다.
+            val hitAge = timeSec - hitTime
+            val hitFresh = hitAge in 0f..0.28f // 적 피격 반응 구간
+            val hitDecay = if (hitFresh) 1f - hitAge / 0.28f else 0f
             Box(Modifier.fillMaxSize().background(Color(0xFF0D0620))) {
                 Image(bitmap = battleBg, contentDescription = null,
                     modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 Row(Modifier.fillMaxWidth().padding(12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween) {
                     Pill("궁궐 던전 $room/7방")
+                    SoundToggle(soundOn) { toggleSound() }
                     Pill("달빛 인장 ${minOf(room / 3, 2)}/2")
                 }
                 Column(Modifier.align(Alignment.TopCenter).padding(top = 54.dp)
@@ -557,10 +623,10 @@ private fun StageScreen() {
                 // 아군은 전투 전용 3/4 스프라이트(몸은 우상단 적 방향, 얼굴은 3/4로 보임)를 쓴다.
                 // 정면 스프라이트는 무대·승리 포즈 전용으로 남긴다. 좌우 반전하면 방향이 깨지므로 flip 없음.
                 // 뒤쪽 동료일수록 위쪽·작게, 앞쪽 주인공일수록 아래쪽·크게 둬 원근을 맞춘다.
-                BattleUnit(purpleBattle, 2, 330, 118, attacker == 1, timeSec, 0f)
-                BattleUnit(mintBattle, 58, 356, 112, attacker == 2, timeSec, 2.1f)
-                BattleUnit(pinkBattle, 112, 306, 122, attacker == 3, timeSec, 4.2f)
-                BattleUnit(heroBattle, 18, 198, 176, attacker == 0, timeSec, 1f)
+                BattleUnit(purpleBattle, 2, 330, 118, attacker == 1, timeSec, 0f, hitAge)
+                BattleUnit(mintBattle, 58, 356, 112, attacker == 2, timeSec, 2.1f, hitAge)
+                BattleUnit(pinkBattle, 112, 306, 122, attacker == 3, timeSec, 4.2f, hitAge)
+                BattleUnit(heroBattle, 18, 198, 176, attacker == 0, timeSec, 1f, hitAge)
                 if (!victory) {
                 // 몬스터: 우상단이지만 아군 얼굴이 가려지지 않게 살짝 내렸다 (400dp -> 348dp)
                 Column(Modifier.align(Alignment.BottomEnd).padding(bottom = 348.dp, end = 12.dp),
@@ -568,21 +634,59 @@ private fun StageScreen() {
                     Text(if (room >= 7) "그림자 도깨비 보스" else "그림자 도깨비", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
                         modifier = Modifier.background(Color(0xAA140A32), RoundedCornerShape(10.dp))
                             .padding(horizontal = 10.dp, vertical = 3.dp))
-                    Box(Modifier.width(132.dp).height(10.dp).clip(RoundedCornerShape(5.dp)).background(Color(0xFF3A2A55))) {
-                        Box(Modifier.fillMaxWidth(maxOf(enemyHp, 0).toFloat() / enemyMax).height(10.dp)
-                            .background(Color(0xFFFF5AA0)))
+                    // HP 바: 노란 잔상(방금 깎인 양)이 뒤에 남고 분홍 실제 HP가 앞에 있다.
+                    // 30% 아래에서는 빨갛게 바꿔 마무리 구간이 한눈에 읽힌다.
+                    Box(Modifier.width(132.dp).height(12.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF3A2A55))) {
+                        Box(Modifier.fillMaxWidth((ghostHp / enemyMax).coerceIn(0f, 1f)).height(12.dp)
+                            .background(Color(0xFFFFE27A)))
+                        Box(Modifier.fillMaxWidth(maxOf(enemyHp, 0).toFloat() / enemyMax).height(12.dp)
+                            .background(if (enemyHp * 10 <= enemyMax * 3) Color(0xFFFF4040) else Color(0xFFFF5AA0)))
                     }
+                    Text("HP ${maxOf(enemyHp, 0)}/$enemyMax", color = Color.White, fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.background(Color(0xAA140A32), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 8.dp, vertical = 2.dp))
                     Image(bitmap = shadow, contentDescription = "그림자 도깨비",
                         modifier = Modifier.height(152.dp).width(158.dp)
-                            .graphicsLayer { translationY = sin(timeSec * 3.14f) * 5f },
+                            .graphicsLayer {
+                                // 피격 반응: 맞은 순간 옆으로 튕기고(아군 반대쪽) 눌렸다가 0.28초에 돌아온다.
+                                // 반응이 없으면 숫자가 떠도 때린 느낌이 나지 않는다.
+                                translationY = sin(timeSec * 3.14f) * 5f - hitDecay * 6f
+                                translationX = sin(hitAge * 70f) * 7f * hitDecay + hitDecay * 10f
+                                scaleY = 1f - hitDecay * 0.07f
+                                scaleX = 1f + hitDecay * 0.05f
+                            },
+                        // 맞은 순간만 하얗게 번쩍인다 (투명 부분은 SrcAtop이라 칠해지지 않음)
+                        colorFilter = if (hitFresh) ColorFilter.tint(
+                            Color.White.copy(alpha = hitDecay * 0.35f), BlendMode.SrcAtop
+                        ) else null,
                         contentScale = ContentScale.Fit)
                 }
                 }
-                if (lastDamage > 0 && !victory) {
-                    Text(if (lastDamage >= 700) "CRITICAL\n$lastDamage" else "$lastDamage",
-                        color = Color(0xFFFFE27A), fontSize = if (lastDamage >= 700) 30.sp else 24.sp,
+                // 데미지 팝: 맞은 순간 크게 튀었다가 위로 떠오르며 사라진다.
+                // 예전에는 숫자 크기만으로 CRITICAL을 판정해 울림 폭발(1500)도 치명타로 떴고,
+                // 숫자가 다음 타격까지 고정돼 있어 어느 공격의 숫자인지 읽히지 않았다.
+                if (lastDamage > 0 && !victory && hitAge in 0f..0.8f) {
+                    val pop = when {
+                        hitAge < 0.12f -> 0.7f + hitAge / 0.12f * 0.55f // 0.7 -> 1.25로 튀어오름
+                        hitAge < 0.3f -> 1.25f - (hitAge - 0.12f) / 0.18f * 0.25f // 1.0으로 안착
+                        else -> 1f
+                    }
+                    val popAlpha = if (hitAge < 0.5f) 1f else 1f - (hitAge - 0.5f) / 0.3f
+                    Text(if (lastCrit) "CRITICAL\n$lastDamage" else "$lastDamage",
+                        color = if (lastCrit) Color(0xFFFF9E5A) else Color(0xFFFFE27A),
+                        fontSize = when {
+                            lastCrit -> 32.sp
+                            lastDamage >= 1000 -> 34.sp // 울림 폭발은 치명타가 아니어도 크게
+                            else -> 25.sp
+                        },
                         fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
-                        modifier = Modifier.align(Alignment.Center).offset(x = 72.dp, y = (-66).dp))
+                        modifier = Modifier.align(Alignment.Center).offset(x = 72.dp, y = (-66).dp)
+                            .graphicsLayer {
+                                scaleX = pop; scaleY = pop
+                                alpha = popAlpha.coerceIn(0f, 1f)
+                                translationY = -hitAge * 46f // 위로 떠오름
+                            })
                 }
                 if (bossSonic) {
                     Text("♪ 음파 울림! ♪", color = Color(0xFFB79CFF), fontSize = 30.sp,
@@ -632,7 +736,10 @@ private fun StageScreen() {
                                     .clickable {
                                         if (victory || enemyHp <= 0) return@clickable
                                         val dmg = (if (questDone) 360 else 300) * atkPercent / 100
-                                        lastDamage = dmg; enemyHp -= dmg
+                                        // 구슬은 유저 개입이라 돌진하는 아군이 없다. 팝·피격 반응만 재생한다.
+                                        attacker = -1; lastCrit = false
+                                        Sfx.orb()
+                                        lastDamage = dmg; hitTime = timeSec; enemyHp -= dmg
                                         battleGauge = minOf(100, battleGauge + 6)
                                         notice = "$label 구슬 울림 파동! $dmg"
                                     }.padding(top = 12.dp))
@@ -642,7 +749,10 @@ private fun StageScreen() {
                                 // 승리 포즈 중에는 게이지를 쓰지 않는다
                             } else if (battleGauge >= 100) {
                                 val dmg = 1500 * atkPercent / 100
-                                battleGauge = 0; lastDamage = dmg; enemyHp -= dmg
+                                // 울림 폭발은 도연의 스킬이라 도연이 돌진하며, 치명타 표시는 붙이지 않는다.
+                                attacker = 0; lastCrit = false
+                                Sfx.burst()
+                                battleGauge = 0; lastDamage = dmg; hitTime = timeSec; enemyHp -= dmg
                                 notice = "울림 폭발! $dmg"
                             } else notice = "울림 게이지를 100%까지 채워봐"
                         }
@@ -667,23 +777,31 @@ private fun StageScreen() {
 
 @Composable
 private fun BattleUnit(bitmap: ImageBitmap, xDp: Int, bottomDp: Int, sizeDp: Int,
-                       lunging: Boolean, timeSec: Float, phase: Float) {
+                       lunging: Boolean, timeSec: Float, phase: Float, hitAge: Float) {
+    // 돌진은 타격 순간에 나갔다가 0.45초 안에 제자리로 돌아오는 곡선이다.
+    // 예전에는 다음 턴(0.9초)까지 돌진 위치에 고정돼 있어 순간이동처럼 보였다.
+    // 그림자도 몸과 같은 양만큼 따라가야 발밑에서 떨어져 보이지 않는다.
+    val strike = if (lunging && hitAge in 0f..0.45f) sin(hitAge / 0.45f * 3.1416f) else 0f
+    val strikeX = (strike * 38f).toInt()
     Box(Modifier.fillMaxSize()) {
         // 접지 그림자: 캐릭터가 떠 보이지 않게 발밑에 타원을 깐다
         Box(Modifier.align(Alignment.BottomStart)
-            .offset(x = (xDp + if (lunging) 30 else 0 + sizeDp / 8).dp)
+            .offset(x = (xDp + strikeX + sizeDp / 8).dp)
             .padding(bottom = (bottomDp - 4).dp)
             .width((sizeDp * 9 / 16).dp).height(13.dp)
             .clip(RoundedCornerShape(50))
-            .background(Color.Black.copy(alpha = 0.38f)))
+            .background(Color.Black.copy(alpha = 0.38f - strike * 0.12f)))
         Image(bitmap = bitmap, contentDescription = null,
             modifier = Modifier.align(Alignment.BottomStart)
-                .offset(x = (xDp + if (lunging) 30 else 0).dp)
+                .offset(x = (xDp + strikeX).dp)
                 .padding(bottom = bottomDp.dp)
                 .height(sizeDp.dp).width((sizeDp * 3 / 4).dp)
                 .graphicsLayer {
                     // 돌진은 우상단 몬스터를 향해 대각선으로: 오른쪽 + 위쪽
-                    translationY = sin(timeSec * 6.28f + phase) * 6f - if (lunging) 26f else 0f
+                    translationY = sin(timeSec * 6.28f + phase) * 6f - strike * 30f
+                    // 타격 정점(돌진 중간)에서 살짝 커져 임팩트를 준다
+                    scaleX = 1f + strike * 0.05f
+                    scaleY = 1f + strike * 0.05f
                 },
             contentScale = ContentScale.Fit)
     }
@@ -754,6 +872,18 @@ private fun androidx.compose.foundation.layout.BoxScope.InfoPanel(
 }
 
 @Composable
+private fun SoundToggle(soundOn: Boolean, onToggle: () -> Unit) {
+    Text(
+        if (soundOn) "♪ 소리 ON" else "♪ 소리 OFF",
+        color = if (soundOn) Color(0xFF6CE8A8) else Color(0xFFBEB4DC),
+        fontSize = 13.sp, fontWeight = FontWeight.Bold,
+        modifier = Modifier.background(Color(0xCC140A32), RoundedCornerShape(18.dp))
+            .clickable { onToggle() }
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+    )
+}
+
+@Composable
 private fun Pill(text: String) {
     Text(
         text, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold,
@@ -772,6 +902,15 @@ private fun ActionButton(label: String, color: Color, modifier: Modifier, onClic
     )
 }
 
+// 도감 표시용 동료 설정. 레벨은 실제 상태값을 그대로 받아 표시한다.
+private data class CompanionInfo(
+    val name: String,
+    val level: Int,
+    val species: String,
+    val role: String,
+    val skill: String
+)
+
 @Composable
 private fun MemberCard(name: String, level: Int, modifier: Modifier) {
     Column(
@@ -789,4 +928,102 @@ private fun MemberCard(name: String, level: Int, modifier: Modifier) {
 private fun rememberAssetBitmap(name: String): ImageBitmap {
     val context = androidx.compose.ui.platform.LocalContext.current
     return remember(name) { GameAssets.loadBitmap(context, name) }
+}
+
+// 전투 효과음. 음성(TTS·캐릭터 보이스)은 보류 중이라 넣지 않고, 타격·울림·승리
+// 효과음만 코드로 합성한다. 에셋 파일을 늘리지 않고, 파형은 로컬에서 같은 수식으로
+// 렌더해 피크(최대 0.86)·클리핑 없음·꼬리 감쇠를 확인한 값이다.
+// 소리는 미디어 볼륨을 따르고, 앱 내 토글(enabled)로도 끌 수 있다. 끈 상태에서는
+// 버퍼 합성조차 하지 않게 각 진입점에서 먼저 막는다(끄고 시작한 유저에게 합성 비용 없음).
+private object Sfx {
+    private const val SR = 44100
+    @Volatile var enabled = true
+
+    // 주파수가 f0에서 f1로 미끄러지는 사인파 + 배음 + 짧은 노이즈 어택.
+    // 타격음은 피치가 떨어져야 "퍽" 하고, 울림음은 올라가며 길게 울려야 한다.
+    private fun tone(
+        durSec: Double, f0: Double, f1: Double, amp: Double,
+        decay: Double, noiseAmp: Double, harmAmp: Double
+    ): ShortArray {
+        val n = (durSec * SR).toInt()
+        val out = ShortArray(n)
+        val rnd = java.util.Random(7)
+        var phase = 0.0
+        for (i in 0 until n) {
+            val t = i.toDouble() / SR
+            val f = f0 + (f1 - f0) * i / n
+            phase += 2.0 * Math.PI * f / SR
+            val attack = minOf(1.0, t / 0.005) // 클릭 노이즈 방지용 5ms 어택
+            var v = amp * attack * exp(-decay * t) * (sin(phase) + harmAmp * sin(2.0 * phase))
+            v += noiseAmp * attack * exp(-60.0 * t) * (rnd.nextDouble() * 2.0 - 1.0)
+            out[i] = (v.coerceIn(-0.95, 0.95) * 32767).toInt().toShort()
+        }
+        return out
+    }
+
+    private fun victoryTone(): ShortArray {
+        val notes = doubleArrayOf(523.25, 659.25, 783.99, 1046.5) // 도-미-솔-도
+        val n = (0.8 * SR).toInt()
+        val mix = DoubleArray(n)
+        for (k in notes.indices) {
+            val start = (k * 0.11 * SR).toInt()
+            for (i in start until n) {
+                val t = (i - start).toDouble() / SR
+                val attack = minOf(1.0, t / 0.005)
+                mix[i] += 0.32 * attack * exp(-8.0 * t) *
+                    (sin(2.0 * Math.PI * notes[k] * t) + 0.3 * sin(4.0 * Math.PI * notes[k] * t))
+            }
+        }
+        return ShortArray(n) { (mix[it].coerceIn(-0.95, 0.95) * 32767).toInt().toShort() }
+    }
+
+    // 버퍼는 한 번만 합성해 재사용한다. 타격마다 합성하면 자동전투 박자에 부담이 된다.
+    private val hitBuf by lazy { tone(0.14, 340.0, 110.0, 0.55, 28.0, 0.25, 0.3) }
+    private val critBuf by lazy { tone(0.26, 560.0, 170.0, 0.6, 16.0, 0.3, 0.45) }
+    private val orbBuf by lazy { tone(0.30, 740.0, 1180.0, 0.4, 9.0, 0.0, 0.5) }
+    private val burstBuf by lazy { tone(0.65, 200.0, 920.0, 0.55, 5.0, 0.12, 0.4) }
+    private val bossBuf by lazy { tone(0.55, 170.0, 75.0, 0.6, 6.0, 0.05, 0.2) }
+    private val victoryBuf by lazy { victoryTone() }
+
+    fun hit(crit: Boolean) { if (enabled) play(if (crit) critBuf else hitBuf) }
+    fun orb() { if (enabled) play(orbBuf) }
+    fun burst() { if (enabled) play(burstBuf) }
+    fun boss() { if (enabled) play(bossBuf) }
+    fun victory() { if (enabled) play(victoryBuf) }
+
+    private fun play(samples: ShortArray) {
+        // 재생은 별도 스레드에서 하고 끝나면 반드시 release한다.
+        // 메인 스레드에서 write하면 전투 프레임이 끊기고, release를 빼먹으면
+        // AudioTrack이 쌓여 어느 순간 소리가 아예 안 난다.
+        Thread {
+            try {
+                val track = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_GAME)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(SR)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(samples.size * 2)
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .build()
+                track.play()
+                track.write(samples, 0, samples.size)
+                // 버퍼가 샘플 전체 크기라 write가 바로 돌아온다. 재생 시간만큼
+                // 기다리지 않고 stop하면 소리가 중간에 잘린다.
+                Thread.sleep(samples.size * 1000L / SR + 80)
+                track.stop()
+                track.release()
+            } catch (e: Exception) {
+                // 소리 재생 실패가 전투를 멈추면 안 된다. 조용히 넘어간다.
+            }
+        }.start()
+    }
 }

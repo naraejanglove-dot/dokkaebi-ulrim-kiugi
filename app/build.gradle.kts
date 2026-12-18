@@ -6,14 +6,14 @@ plugins {
 
 android {
     namespace = "com.wooseok.dokkaebi"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.wooseok.dokkaebi"
         minSdk = 26
-        targetSdk = 34
-        versionCode = 5
-        versionName = "0.5-dungeon-battle"
+        targetSdk = 36
+        versionCode = 13
+        versionName = "0.13-sound-toggle"
     }
 
     buildTypes {
