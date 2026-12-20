@@ -21,7 +21,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -53,6 +56,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -61,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -332,7 +337,7 @@ private fun StageScreen() {
     LaunchedEffect(inBattle) {
         val activity = context as? android.app.Activity
         activity?.requestedOrientation = if (inBattle)
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
     }
     fun toggleSound() {
@@ -970,6 +975,10 @@ private fun StageScreen() {
     // 예전에는 자동전투 틱 안에서만 검사해서 구슬로 잡으면 최대 0.9초 늦고 한 대를 더 맞혔다.
     LaunchedEffect(enemyHp, inBattle) {
         if (inBattle && enemyHp <= 0 && !victory) {
+          // 전환 도중 enemyHp를 다음 방 값으로 바꾸면 이 효과의 키가 바뀌어
+          // 자기 자신이 취소되고 roomFade=1(검은 화면)에 멈춘다(실기기 영상에서 확인).
+          // 승리 연출~다음 방 페이드아웃까지는 취소 불가로 끝까지 돌린다.
+          withContext(NonCancellable) {
             materials += room + dungeonClears + tteokMaterialBonus // 단계 보상 + 떡 장수 꿀떡 보급(+1)
             fans += 30 + dungeonClears * 10 + gachaDungeonFanBonus
             partyHp = minOf(partyMaxHp, partyHp + partyMaxHp * roomHealPercent / 100) // 방 클리어 회복 30%(장승 합류 후 40%)
@@ -1017,6 +1026,8 @@ private fun StageScreen() {
             }
             enemyHp = enemyMaxHp(room)
             for (i in 9 downTo 0) { delay(30); roomFade = i / 10f }
+            roomFade = 0f
+          }
         }
     }
 
@@ -1154,7 +1165,12 @@ private fun StageScreen() {
         Sfx.orb()
     }
 
-    Box(Modifier.fillMaxSize().background(Color(0xFF160B33))) {
+    var bottomPanelHeightDp by remember { mutableFloatStateOf(0f) }
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xFF160B33))) {
+        // 하단 패널 높이는 기기·글자 크기에 따라 달라진다. 패널 실측 높이를 재서
+        // 무대 캐릭터를 패널 위로 올려, 패널 뒤에 가려 뿔만 보이는 일을 막는다.
+        val density = LocalDensity.current
+        val stageLift = (bottomPanelHeightDp - 232f).coerceIn(0f, maxHeight.value * 0.34f).toInt()
         Image(
             bitmap = stageBg,
             contentDescription = null,
@@ -1181,13 +1197,13 @@ private fun StageScreen() {
         // 군무가 어긋난다. 합성 미리보기로 후보 3개를 비교해 고른 배치다
         // (왼쪽 끝 후보는 처녀귀신에 가리고 잘려 탈락).
         if (jangseungJoined && jangseungDanceFrames.isNotEmpty()) {
-            Companion(jangseungDanceFrames, Alignment.BottomStart, 118, 402, 152, timeSec, 1.36f)
+            Companion(jangseungDanceFrames, Alignment.BottomStart, 118, 402 + stageLift, 152, timeSec, 1.36f)
         }
         if (ghostJoined && ghostDanceFrames.isNotEmpty()) {
-            Companion(ghostDanceFrames, Alignment.BottomStart, 0, 348, 138, timeSec, 0.85f)
+            Companion(ghostDanceFrames, Alignment.BottomStart, 0, 348 + stageLift, 138, timeSec, 0.85f)
         }
         if (mungchiJoined && mungchiDanceFrames.isNotEmpty()) {
-            Companion(mungchiDanceFrames, Alignment.BottomStart, 54, 318, 118, timeSec, 0.51f)
+            Companion(mungchiDanceFrames, Alignment.BottomStart, 54, 318 + stageLift, 118, timeSec, 0.51f)
         }
         // 떡 장수는 합류 후 오른쪽 뒷줄에서 떡 쟁반을 들고 흔들며 춤춘다.
         // 보라보다 뒤·위라 얼굴이 가리지 않고, 박자는 4프레임 늦춰(phase 0.68)
@@ -1196,19 +1212,19 @@ private fun StageScreen() {
         // 뒤·위라 얼굴이 가리지 않고, 박자는 6프레임 늦춰(phase 1.02) 군무가 어긋난다.
         // 합성 미리보기로 얼굴 확인한 배치다(아래 후보는 떡 장수에 가려 탈락).
         if (reaperJoined && reaperDanceFrames.isNotEmpty()) {
-            Companion(reaperDanceFrames, Alignment.BottomEnd, 6, 372, 140, timeSec, 1.02f)
+            Companion(reaperDanceFrames, Alignment.BottomEnd, 6, 372 + stageLift, 140, timeSec, 1.02f)
         }
         if (tteokJoined && tteokDanceFrames.isNotEmpty()) {
-            Companion(tteokDanceFrames, Alignment.BottomEnd, -52, 336, 116, timeSec, 0.68f)
+            Companion(tteokDanceFrames, Alignment.BottomEnd, -52, 336 + stageLift, 116, timeSec, 0.68f)
         }
-        Companion(pinkFrames, Alignment.BottomStart, -4, 252, 146, timeSec, 0.34f)
-        Companion(purpleFrames, Alignment.BottomEnd, -6, 286, 146, timeSec, 0f)
-        Companion(mintFrames, Alignment.BottomEnd, -2, 238, 124, timeSec, 0.17f)
+        Companion(pinkFrames, Alignment.BottomStart, -4, 252 + stageLift, 146, timeSec, 0.34f)
+        Companion(purpleFrames, Alignment.BottomEnd, -6, 286 + stageLift, 146, timeSec, 0f)
+        Companion(mintFrames, Alignment.BottomEnd, -2, 238 + stageLift, 124, timeSec, 0.17f)
         // 아기 구미호는 합류 후 앞줄 왼쪽, 하랑과 주인공 사이 마스코트 자리에서 발춤을 춘다.
         // 작게 세워 하랑·주인공 얼굴을 가리지 않고, 박자는 7프레임 늦춰(phase 1.19)
         // 군무가 어긋난다. 합성 미리보기로 후보 3개를 비교해 고른 배치다.
         if (gumihoJoined && gumihoDanceFrames.isNotEmpty()) {
-            Companion(gumihoDanceFrames, Alignment.BottomStart, 80, 240, 124, timeSec, 1.19f)
+            Companion(gumihoDanceFrames, Alignment.BottomStart, 80, 240 + stageLift, 124, timeSec, 1.19f)
         }
 
         // 진화 오라: 단계가 오를수록 크고 진해지는 울림 빛무리. 외형 에셋이
@@ -1216,7 +1232,7 @@ private fun StageScreen() {
         val auraSize = 170 + evolutionStage * 24
         Box(
             Modifier.align(Alignment.BottomCenter)
-                .padding(bottom = (388 - auraSize / 2).dp)
+                .padding(bottom = (388 + stageLift - auraSize / 2).dp)
                 .size(auraSize.dp)
                 .graphicsLayer {
                     val pulse = 1f + 0.03f * sin(timeSec * 3.1416f)
@@ -1229,7 +1245,7 @@ private fun StageScreen() {
         // 주인공 접지 그림자: 점프가 높을수록 작고 옅어져 발이 바닥에서 떨어진 게 읽힌다
         Box(
             Modifier.align(Alignment.BottomCenter)
-                .padding(bottom = 232.dp)
+                .padding(bottom = (232 + stageLift).dp)
                 .width(112.dp).height(14.dp)
                 .graphicsLayer {
                     scaleX = 1f - heroHop * 0.28f
@@ -1248,8 +1264,8 @@ private fun StageScreen() {
             Image(
                 bitmap = heroFrames[prevFrame],
                 contentDescription = null,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 238.dp)
-                    .height(300.dp).width(270.dp),
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = (238 + stageLift).dp)
+                    .height(262.dp).width(236.dp),
                 contentScale = ContentScale.Fit
             )
         }
@@ -1258,9 +1274,9 @@ private fun StageScreen() {
             contentDescription = "도연 춤",
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 238.dp)
-                .height(300.dp)
-                .width(270.dp)
+                .padding(bottom = (238 + stageLift).dp)
+                .height(262.dp)
+                .width(236.dp)
                 .graphicsLayer {
                     alpha = frameFade
                 },
@@ -1272,7 +1288,7 @@ private fun StageScreen() {
         // 9프레임 늦춰(phase 1.53) 군무가 어긋난다. 합성 미리보기로 후보를
         // 비교해 고른 배치다(왼쪽 앞줄 후보는 구미호를 가려 탈락).
         if (danwooJoined && danwooDanceFrames.isNotEmpty()) {
-            Companion(danwooDanceFrames, Alignment.BottomEnd, 64, 236, 134, timeSec, 1.53f)
+            Companion(danwooDanceFrames, Alignment.BottomEnd, 64, 236 + stageLift, 134, timeSec, 1.53f)
         }
         // 뽑기 대표 게스트는 왼쪽 앞줄(BottomStart 0, bottom 234, 100dp)에 선다.
         // 합성 후보 비교에서 오른쪽 안은 초록을 가려 탈락했고 왼쪽 안은 하랑 얼굴이
@@ -1280,7 +1296,7 @@ private fun StageScreen() {
         // (Companion 4포즈 분기 재사용 — 프레임 애니메이션이라고 말하지 않는다).
         if (effectiveGachaGuest >= 0 && gachaGuestLoadedFor == effectiveGachaGuest) {
             gachaGuestBitmap?.let { guest ->
-                Companion(listOf(guest, guest, guest, guest), Alignment.BottomStart, 0, 234, 100, timeSec, 1.7f)
+                Companion(listOf(guest, guest, guest, guest), Alignment.BottomStart, 0, 234 + stageLift, 100, timeSec, 1.7f)
             }
         }
 
@@ -1300,7 +1316,7 @@ private fun StageScreen() {
             Pill("♥ 팬심 $fans")
             SoundToggle(soundOn) { toggleSound() }
         }
-        Column(
+        if (tab == "공연" && !inBattle) Column(
             Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().padding(top = 46.dp, start = 12.dp, end = 12.dp)
                 .background(Color(0xFF1B1035), RoundedCornerShape(14.dp))
                 .padding(horizontal = 14.dp, vertical = 8.dp),
@@ -1325,7 +1341,7 @@ private fun StageScreen() {
                 )
             }
         }
-        Text(
+        if (tab == "공연" && !inBattle) Text(
             notice,
             color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 138.dp, start = 16.dp, end = 16.dp)
@@ -1336,7 +1352,8 @@ private fun StageScreen() {
         // 하단 UI
         Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .background(Color(0xFF1B1035)).navigationBarsPadding().padding(10.dp)
+                .onSizeChanged { bottomPanelHeightDp = it.height / density.density }
+                .background(Color(0xFF1B1035)).navigationBarsPadding().padding(8.dp)
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("♥", color = Color(0xFFFF5AA0), fontSize = 16.sp)
@@ -1434,7 +1451,7 @@ private fun StageScreen() {
 
         // 홈·키우기·도감은 안내 문구만 있는 가짜 탭이 아니다. 실제 수치와 실제 동작만 보여준다.
         if (tab == "홈") {
-            InfoPanel("홈", { tab = "공연" }) {
+            InfoPanel("홈", { tab = "공연" }, notice) {
                 Text(
                     "팬심 ♥$fans · 방망이 재료 ${materials}개\n" +
                         "도연 Lv.$heroLevel · 진화 ${evolutionStage}단계 $evolutionTitle (공격력 ${atkPercent}%) · $stageName ${dungeonStage}단계 도전 중\n" +
@@ -1446,7 +1463,7 @@ private fun StageScreen() {
                         },
                     color = Color(0xFFE6DEFF), fontSize = 14.sp, textAlign = TextAlign.Center
                 )
-                Text("앱을 닫아도 팬심·재료·레벨은 저장돼 · v0.66",
+                Text("앱을 닫아도 팬심·재료·레벨은 저장돼 · v0.67",
                     color = Color(0xFFBEB4DC), fontSize = 12.sp)
                 Text("📖 오프닝 다시 보기", color = Color(0xFF9BE8C8), fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
@@ -1464,7 +1481,7 @@ private fun StageScreen() {
         }
 
         if (tab == "키우기") {
-            InfoPanel("키우기", { tab = "공연" }) {
+            InfoPanel("키우기", { tab = "공연" }, notice) {
                 Text(
                     "도연 Lv.$heroLevel · 공격력 ${atkPercent}% · 재료 ${materials}개\n" +
                         "진화 ${evolutionStage}단계 $evolutionTitle · 울림 폭발 +${(evolutionStage - 1) * 15}% · " +
@@ -1574,7 +1591,7 @@ private fun StageScreen() {
         }
 
         if (tab == "도감") {
-            InfoPanel("도감", { tab = "공연" }) {
+            InfoPanel("도감", { tab = "공연" }, notice) {
                 // 보유한 멤버만 보여준다. 총 동료 수·획득 방식은 아직 확정이 아니라 숫자로 박지 않는다.
                 // 설정: 주인공은 도깨비왕의 아들, 시작 동료 3명은 인간 세계에서 만난 인간 친구(울림 각성).
                 // 스토리 합류 동료는 도깨비로 간다. 첫 합류 뭉치는 아래 카드로 실제 상태를 보여준다.
@@ -1930,15 +1947,20 @@ private fun StageScreen() {
         }
 
         if (tab == "시장") {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)).clickable { })
             Column(
                 Modifier.align(Alignment.Center).fillMaxWidth().padding(horizontal = 22.dp, vertical = 72.dp)
-                    .heightIn(max = 560.dp).verticalScroll(rememberScrollState())
+                    .heightIn(max = 560.dp)
                     .background(Color(0xFF1B1035), RoundedCornerShape(20.dp))
                     .border(2.dp, Color(0xFFFFB450), RoundedCornerShape(20.dp))
+                    .verticalScroll(rememberScrollState())
                     .padding(20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text("도깨비 시장", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(6.dp))
+                Text(notice, color = Color(0xFFFFD25A), fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center)
                 Spacer(Modifier.height(8.dp))
                 Text(
                     "① 공연으로 팬심·버프 → ② 시장에서 던전 → ③ 재료로 강화\n$stageName ${dungeonStage}단계 보상: 방마다 재료 ${1 + dungeonClears + tteokMaterialBonus}~${7 + dungeonClears + tteokMaterialBonus}개 · 팬심 +${30 + dungeonClears * 10 + gachaDungeonFanBonus}\n" +
@@ -2127,14 +2149,17 @@ private fun StageScreen() {
                     }
                 }
             }
-            BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xFF0D0620))) {
+            Box(Modifier.fillMaxSize().background(Color(0xFF0D0620))) {
+              Image(bitmap = battleBg, contentDescription = null,
+                    modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
+                    colorFilter = ColorFilter.tint(stageColor.copy(alpha = 0.30f), BlendMode.SrcAtop))
+              // 가로 화면에서는 내비게이션 바가 옆에 붙는다. 안전 영역 안쪽에서만
+              // 배치해 울림 폭발 버튼·이름표가 시스템 바에 잘리지 않게 한다.
+              BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars)) {
                 val screenW = maxWidth.value
                 val screenH = maxHeight.value
                 fun xAt(f: Float) = (screenW * f).toInt()
                 fun yAt(f: Float) = (screenH * f).toInt()
-                Image(bitmap = battleBg, contentDescription = null,
-                    modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
-                    colorFilter = ColorFilter.tint(stageColor.copy(alpha = 0.30f), BlendMode.SrcAtop))
                 // 상단 바: 단계·방 진행, 응원 버프, 나가기·효과음
                 Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -2173,34 +2198,36 @@ private fun StageScreen() {
                 // 파티 4명: 후방(초록·하랑) 먼저, 전방(보라·도연) 나중에 그려 원근을 만든다.
                 // 전투 스프라이트·공격 프레임만 쓰고 무대 춤 프레임은 전투에 가져오지 않는다.
                 // 승리 포즈도 전투 스프라이트 그대로 제자리 환호만 한다(동작 분리).
+                // 가로 화면은 너비가 높이의 2배를 넘어, 너비 비율로 x를 잡으면
+                // 파티가 왼쪽 끝에 뭉친다(실기기 영상). x도 높이 기준으로 잡는다.
                 BattleUnit(mintBattle, mintAtk, mintBattle, victoryProgress,
-                    xAt(0.008f), yAt(0.30f), yAt(0.37f), attacker == 2, timeSec, 2.1f, hitAge, timeSec - enemyHitTime)
+                    yAt(0.00f), yAt(0.32f), yAt(0.37f), attacker == 2, timeSec, 2.1f, hitAge, timeSec - enemyHitTime)
                 BattleUnit(pinkBattle, pinkAtk, pinkBattle, victoryProgress,
-                    xAt(0.115f), yAt(0.33f), yAt(0.39f), attacker == 3, timeSec, 4.2f, hitAge, timeSec - enemyHitTime)
+                    yAt(0.34f), yAt(0.34f), yAt(0.39f), attacker == 3, timeSec, 4.2f, hitAge, timeSec - enemyHitTime)
                 BattleUnit(purpleBattle, purpleAtk, purpleBattle, victoryProgress,
-                    xAt(0.085f), yAt(0.15f), yAt(0.44f), attacker == 1, timeSec, 0f, hitAge, timeSec - enemyHitTime)
+                    yAt(0.18f), yAt(0.18f), yAt(0.44f), attacker == 1, timeSec, 0f, hitAge, timeSec - enemyHitTime)
                 BattleUnit(heroBattle, heroAtk, heroBattle, victoryProgress,
-                    xAt(0.235f), yAt(0.13f), yAt(0.50f), attacker == 0, timeSec, 1f, hitAge, timeSec - enemyHitTime)
+                    yAt(0.58f), yAt(0.16f), yAt(0.50f), attacker == 0, timeSec, 1f, hitAge, timeSec - enemyHitTime)
                 // 이름·전후방 표지: 합성 미리보기처럼 머리 위에 둔다. 개별 체력은
                 // 데이터가 없어(아군 체력은 공용 풀) 가짜 바를 그리지 않는다.
                 listOf(
-                    Triple("초록 · 후방", 0.008f, 0.30f + 0.37f),
-                    Triple("하랑 · 후방", 0.115f, 0.33f + 0.39f),
-                    Triple("보라 · 전방", 0.085f, 0.15f + 0.44f),
-                    Triple("도연 · 전방", 0.235f, 0.13f + 0.50f)
+                    Triple("초록 · 후방", 0.00f, 0.32f + 0.37f),
+                    Triple("하랑 · 후방", 0.34f, 0.34f + 0.39f),
+                    Triple("보라 · 전방", 0.18f, 0.18f + 0.44f),
+                    Triple("도연 · 전방", 0.58f, 0.16f + 0.50f)
                 ).forEach { (label, xf, topF) ->
                     Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold,
                         maxLines = 1, softWrap = false,
                         modifier = Modifier.align(Alignment.BottomStart)
-                            .offset(x = xAt(xf).dp, y = (-yAt(topF) - 4).dp)
+                            .offset(x = yAt(xf).dp, y = (-yAt(topF) - 4).dp)
                             .background(Color(0xFF140A32), RoundedCornerShape(9.dp))
                             .padding(horizontal = 8.dp, vertical = 3.dp))
                 }
                 // 적 3체: 뒷줄 2체 먼저, 앞 적 나중에. 구간 HP가 0이면 사라진다.
                 val enemySlots = listOf(
-                    Triple(0.012f, 0.30f, 0.42f) to 0,
-                    Triple(0.150f, 0.33f, 0.40f) to 1,
-                    Triple(0.105f, 0.13f, 0.50f) to 2
+                    Triple(0.00f, 0.30f, 0.42f) to 0,
+                    Triple(0.52f, 0.32f, 0.40f) to 1,
+                    Triple(0.26f, 0.14f, 0.50f) to 2
                 )
                 val slotTints = listOf(enemyColor, Color(0xFF5AC8FF), Color(0xFF8A6CFF))
                 for ((pos, segIdx) in enemySlots) {
@@ -2211,7 +2238,7 @@ private fun StageScreen() {
                         val eWidth = eSize * 104 / 100
                         val segMax = segMaxes[segIdx]
                         Column(Modifier.align(Alignment.BottomEnd)
-                            .padding(bottom = yAt(pos.second).dp, end = xAt(pos.first).dp)
+                            .padding(bottom = yAt(pos.second).dp, end = yAt(pos.first).dp)
                             .graphicsLayer { alpha = 1f - victoryProgress },
                             horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
@@ -2460,6 +2487,7 @@ private fun StageScreen() {
                 if (roomFade > 0f) {
                     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = roomFade)))
                 }
+              }
             }
           }
         }
@@ -3148,17 +3176,25 @@ private fun Companion(frames: List<ImageBitmap>, align: Alignment, xDp: Int, bot
 
 @Composable
 private fun androidx.compose.foundation.layout.BoxScope.InfoPanel(
-    title: String, onClose: () -> Unit, content: @Composable () -> Unit
+    title: String, onClose: () -> Unit, notice: String = "", content: @Composable () -> Unit
 ) {
+    // 뒤 무대·HUD가 패널 글자와 겹쳐 보이지 않게 어둡게 가리고 클릭도 막는다.
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)).clickable { })
     Column(
         Modifier.align(Alignment.Center).fillMaxWidth().padding(horizontal = 22.dp, vertical = 72.dp)
-            .heightIn(max = 560.dp).verticalScroll(rememberScrollState())
+            .heightIn(max = 560.dp)
             .background(Color(0xFF1B1035), RoundedCornerShape(20.dp))
             .border(2.dp, Color(0xFF966EFF), RoundedCornerShape(20.dp))
+            .verticalScroll(rememberScrollState())
             .padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(title, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        if (notice.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            Text(notice, color = Color(0xFFFFD25A), fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center)
+        }
         Spacer(Modifier.height(8.dp))
         content()
         Spacer(Modifier.height(12.dp))
@@ -3190,10 +3226,10 @@ private fun Pill(text: String) {
 @Composable
 private fun ActionButton(label: String, color: Color, modifier: Modifier, onClick: () -> Unit) {
     Text(
-        label, color = Color(0xFF1E0A28), fontSize = 15.sp, fontWeight = FontWeight.Bold,
+        label, color = Color(0xFF1E0A28), fontSize = 14.sp, fontWeight = FontWeight.Bold,
         textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
         modifier = modifier.clip(RoundedCornerShape(14.dp)).background(color)
-            .clickable { onClick() }.padding(vertical = 8.dp)
+            .clickable { onClick() }.padding(horizontal = 4.dp, vertical = 6.dp)
     )
 }
 
@@ -3217,12 +3253,12 @@ private fun MemberCard(name: String, level: Int, modifier: Modifier, portrait: I
     ) {
         if (portrait != null) {
             Image(bitmap = portrait, contentDescription = name,
-                modifier = Modifier.size(34.dp).clip(RoundedCornerShape(50))
+                modifier = Modifier.size(27.dp).clip(RoundedCornerShape(50))
                     .background(Color(0xFF241447)),
                 contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
         }
-        Text(name, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-        Text(levelText, color = Color(0xFFC8BEFF), fontSize = 12.sp, maxLines = 1)
+        Text(name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(levelText, color = Color(0xFFC8BEFF), fontSize = 11.sp, maxLines = 1)
     }
 }
 
