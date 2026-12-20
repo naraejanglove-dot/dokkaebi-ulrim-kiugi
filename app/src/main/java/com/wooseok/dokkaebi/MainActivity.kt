@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -61,6 +62,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
@@ -80,7 +82,15 @@ import kotlin.math.sin
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { MaterialTheme { StageScreen() } }
+        setContent {
+            // 기기 글자 크기(접근성 확대)가 크면 이름표·버튼 글자가 화면을
+            // 덮고 잘린다(실기기 영상). 게임 UI는 글자 배율을 1.0으로 고정해
+            // 어느 기기에서든 같은 레이아웃이 나오게 한다.
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(baseDensity.density, 1f)
+            ) { MaterialTheme { StageScreen() } }
+        }
     }
 }
 
@@ -339,6 +349,18 @@ private fun StageScreen() {
         activity?.requestedOrientation = if (inBattle)
             ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        // 전투에서는 시스템 바를 숨겨 가로 화면 전체를 쓴다. 바가 옆에
+        // 남아 있으면 울림 폭발 버튼이 그 아래로 잘려 보인다(실기기 영상).
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            val controller = activity?.window?.insetsController
+            if (inBattle) {
+                controller?.systemBarsBehavior =
+                    android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller?.hide(android.view.WindowInsets.Type.systemBars())
+            } else {
+                controller?.show(android.view.WindowInsets.Type.systemBars())
+            }
+        }
     }
     fun toggleSound() {
         soundOn = !soundOn
@@ -1411,7 +1433,7 @@ private fun StageScreen() {
             Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MemberCard("도연", heroLevel, Modifier.weight(1f), heroFrames[0],
-                    levelText = "Lv.$heroLevel · 진화${evolutionStage}")
+                    levelText = "Lv.$heroLevel 진화${evolutionStage}")
                 MemberCard("보라", purpleLevel, Modifier.weight(1f), purple)
                 MemberCard("초록", mintLevel, Modifier.weight(1f), mint)
                 MemberCard("하랑", pinkLevel, Modifier.weight(1f), pink)
@@ -1463,7 +1485,7 @@ private fun StageScreen() {
                         },
                     color = Color(0xFFE6DEFF), fontSize = 14.sp, textAlign = TextAlign.Center
                 )
-                Text("앱을 닫아도 팬심·재료·레벨은 저장돼 · v0.67",
+                Text("앱을 닫아도 팬심·재료·레벨은 저장돼 · v0.68",
                     color = Color(0xFFBEB4DC), fontSize = 12.sp)
                 Text("📖 오프닝 다시 보기", color = Color(0xFF9BE8C8), fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
@@ -2161,7 +2183,7 @@ private fun StageScreen() {
                 fun xAt(f: Float) = (screenW * f).toInt()
                 fun yAt(f: Float) = (screenH * f).toInt()
                 // 상단 바: 단계·방 진행, 응원 버프, 나가기·효과음
-                Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp),
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Pill("$stageName ${dungeonStage}단계 $room/7방")
@@ -2201,33 +2223,33 @@ private fun StageScreen() {
                 // 가로 화면은 너비가 높이의 2배를 넘어, 너비 비율로 x를 잡으면
                 // 파티가 왼쪽 끝에 뭉친다(실기기 영상). x도 높이 기준으로 잡는다.
                 BattleUnit(mintBattle, mintAtk, mintBattle, victoryProgress,
-                    yAt(0.00f), yAt(0.32f), yAt(0.37f), attacker == 2, timeSec, 2.1f, hitAge, timeSec - enemyHitTime)
+                    xAt(0.012f), yAt(0.30f), yAt(0.34f), attacker == 2, timeSec, 2.1f, hitAge, timeSec - enemyHitTime)
                 BattleUnit(pinkBattle, pinkAtk, pinkBattle, victoryProgress,
-                    yAt(0.34f), yAt(0.34f), yAt(0.39f), attacker == 3, timeSec, 4.2f, hitAge, timeSec - enemyHitTime)
+                    xAt(0.118f), yAt(0.32f), yAt(0.36f), attacker == 3, timeSec, 4.2f, hitAge, timeSec - enemyHitTime)
                 BattleUnit(purpleBattle, purpleAtk, purpleBattle, victoryProgress,
-                    yAt(0.18f), yAt(0.18f), yAt(0.44f), attacker == 1, timeSec, 0f, hitAge, timeSec - enemyHitTime)
+                    xAt(0.058f), yAt(0.14f), yAt(0.42f), attacker == 1, timeSec, 0f, hitAge, timeSec - enemyHitTime)
                 BattleUnit(heroBattle, heroAtk, heroBattle, victoryProgress,
-                    yAt(0.58f), yAt(0.16f), yAt(0.50f), attacker == 0, timeSec, 1f, hitAge, timeSec - enemyHitTime)
+                    xAt(0.178f), yAt(0.12f), yAt(0.48f), attacker == 0, timeSec, 1f, hitAge, timeSec - enemyHitTime)
                 // 이름·전후방 표지: 합성 미리보기처럼 머리 위에 둔다. 개별 체력은
                 // 데이터가 없어(아군 체력은 공용 풀) 가짜 바를 그리지 않는다.
                 listOf(
-                    Triple("초록 · 후방", 0.00f, 0.32f + 0.37f),
-                    Triple("하랑 · 후방", 0.34f, 0.34f + 0.39f),
-                    Triple("보라 · 전방", 0.18f, 0.18f + 0.44f),
-                    Triple("도연 · 전방", 0.58f, 0.16f + 0.50f)
+                    Triple("초록", 0.020f, 0.30f + 0.34f),
+                    Triple("하랑", 0.126f, 0.32f + 0.36f),
+                    Triple("보라", 0.068f, 0.14f + 0.42f),
+                    Triple("도연", 0.192f, 0.12f + 0.48f)
                 ).forEach { (label, xf, topF) ->
-                    Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                    Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
                         maxLines = 1, softWrap = false,
                         modifier = Modifier.align(Alignment.BottomStart)
-                            .offset(x = yAt(xf).dp, y = (-yAt(topF) - 4).dp)
-                            .background(Color(0xFF140A32), RoundedCornerShape(9.dp))
-                            .padding(horizontal = 8.dp, vertical = 3.dp))
+                            .offset(x = xAt(xf).dp, y = (-yAt(topF) - 2).dp)
+                            .background(Color(0xFF140A32), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 7.dp, vertical = 2.dp))
                 }
                 // 적 3체: 뒷줄 2체 먼저, 앞 적 나중에. 구간 HP가 0이면 사라진다.
                 val enemySlots = listOf(
-                    Triple(0.00f, 0.30f, 0.42f) to 0,
-                    Triple(0.52f, 0.32f, 0.40f) to 1,
-                    Triple(0.26f, 0.14f, 0.50f) to 2
+                    Triple(0.012f, 0.30f, 0.36f) to 0,
+                    Triple(0.128f, 0.32f, 0.34f) to 1,
+                    Triple(0.068f, 0.13f, 0.44f) to 2
                 )
                 val slotTints = listOf(enemyColor, Color(0xFF5AC8FF), Color(0xFF8A6CFF))
                 for ((pos, segIdx) in enemySlots) {
@@ -2238,13 +2260,13 @@ private fun StageScreen() {
                         val eWidth = eSize * 104 / 100
                         val segMax = segMaxes[segIdx]
                         Column(Modifier.align(Alignment.BottomEnd)
-                            .padding(bottom = yAt(pos.second).dp, end = yAt(pos.first).dp)
+                            .padding(bottom = yAt(pos.second).dp, end = xAt(pos.first).dp)
                             .graphicsLayer { alpha = 1f - victoryProgress },
                             horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
                                 if (isBossSlot) enemyName else if (isBoss) "그림자 호위" else enemyName,
                                 color = if (isBossSlot) Color(0xFFFFD25A) else slotTints[segIdx],
-                                fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
+                                fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
                                 modifier = Modifier.background(
                                     if (isBossSlot) Color(0xFF4A0E2E) else Color(0xFF140A32),
                                     RoundedCornerShape(9.dp))
@@ -2398,7 +2420,7 @@ private fun StageScreen() {
                             .graphicsLayer { scaleX = 1f + sin(timeSec * 18f) * 0.08f; scaleY = scaleX })
                 }
                 if (victory) {
-                    Column(Modifier.align(Alignment.Center).offset(y = (-yAt(0.24f)).dp)
+                    Column(Modifier.align(Alignment.Center).offset(y = (-yAt(0.20f)).dp)
                         .graphicsLayer { alpha = victoryProgress },
                         horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("✨ 승리! ✨", color = Color(0xFFFFE27A), fontSize = 38.sp, fontWeight = FontWeight.Bold)
@@ -2409,13 +2431,13 @@ private fun StageScreen() {
                     }
                 }
                 // 하단 왼쪽: 대표 스킬 4개(쿨다운 표시). 하단 가운데: 아군 체력·울림 게이지.
-                Row(Modifier.align(Alignment.BottomStart).navigationBarsPadding()
-                    .padding(start = 12.dp, bottom = 10.dp),
+                Row(Modifier.align(Alignment.BottomStart)
+                    .padding(start = 14.dp, bottom = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     skillDefs.forEachIndexed { index, (who, skill, color) ->
                         val remain = skillReadyAt[index] - timeSec
                         val ready = remain <= 0f && !victory && !defeated && enemyHp > 0
-                        Box(Modifier.size(56.dp).clip(RoundedCornerShape(50))
+                        Box(Modifier.size(54.dp).clip(RoundedCornerShape(50))
                             .background(if (ready) Color(0xFF1B1035) else Color(0xFF1B1035).copy(alpha = 0.55f))
                             .border(3.dp, if (ready) color else color.copy(alpha = 0.35f), RoundedCornerShape(50))
                             .clickable { castSkill(index) },
@@ -2430,8 +2452,10 @@ private fun StageScreen() {
                         }
                     }
                 }
-                Column(Modifier.align(Alignment.BottomCenter).width(xAt(0.26f).dp)
-                    .navigationBarsPadding().padding(bottom = 12.dp)) {
+                Column(Modifier.align(Alignment.BottomCenter).width(xAt(0.30f).dp)
+                    .padding(bottom = 12.dp)
+                    .background(Color(0xFF140A32).copy(alpha = 0.82f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(if (mungchiJoined) "아군 체력 · 뭉치 방패" else "아군 체력",
                             color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
@@ -2459,9 +2483,9 @@ private fun StageScreen() {
                     }
                 }
                 // 하단 오른쪽: 울림 폭발(게이지 100%에서 직접 발동)
-                Box(Modifier.align(Alignment.BottomEnd).navigationBarsPadding()
-                    .padding(end = 14.dp, bottom = 10.dp)
-                    .size(78.dp).clip(RoundedCornerShape(50))
+                Box(Modifier.align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = 12.dp)
+                    .size(74.dp).clip(RoundedCornerShape(50))
                     .background(if (battleGauge >= 100) Color(0xFF7A1FA2) else Color(0xFF1B1035).copy(alpha = 0.72f))
                     .border(3.dp, if (battleGauge >= 100) Color(0xFFFFD25A) else Color(0xFF5A4A85),
                         RoundedCornerShape(50))
@@ -3258,7 +3282,7 @@ private fun MemberCard(name: String, level: Int, modifier: Modifier, portrait: I
                 contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
         }
         Text(name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-        Text(levelText, color = Color(0xFFC8BEFF), fontSize = 11.sp, maxLines = 1)
+        Text(levelText, color = Color(0xFFC8BEFF), fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp))
     }
 }
 
