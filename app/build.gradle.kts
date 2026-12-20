@@ -12,8 +12,8 @@ android {
         applicationId = "com.wooseok.dokkaebi"
         minSdk = 26
         targetSdk = 36
-        versionCode = 68
-        versionName = "0.68-battle-fullscreen"
+        versionCode = 69
+        versionName = "0.69-portrait-battle"
     }
 
     buildTypes {
