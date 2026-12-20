@@ -292,24 +292,28 @@ private fun StageScreen() {
     // 파티 편성(기획서: 도연 필수+선택 3명, 전방2/후방2). 시작 동료 3명과
     // 합류한 스토리 동료 7명 중에서 고른다. 뽑기 동료는 전투 스프라이트가
     // 아직 없어 편성 후보에서 빼고 패시브+대표 게스트로만 활용한다.
-    val partyNames = listOf("보라", "초록", "하랑", "뭉치", "떡 장수", "처녀귀신", "저승사자", "아기 구미호", "장승 수호자", "단우")
-    val partySkills = listOf("별빛 베기", "바람 노래", "물결 치유", "방패 돌진", "떡메 강타", "한 맺힌 가락", "명부 선고", "여우불", "수호진", "호위의 일격")
-    var partySlots by remember { mutableStateOf(List(3) { prefs.getInt("party_$it", it).coerceIn(0, 9) }) }
+    // 0..9 시작·스토리 동료, 10..17 뽑기 동료(전투 스프라이트 신규 제작으로 편성 후보 합류).
+    val partyNames = listOf("보라", "초록", "하랑", "뭉치", "떡 장수", "처녀귀신", "저승사자", "아기 구미호", "장승 수호자", "단우",
+        "길거리 버스커", "트로트 지망생", "국악 전공생", "아이돌 연습생", "안무가", "무속인 집안 딸", "산도깨비 두령", "달빛 도깨비")
+    val partySkills = listOf("별빛 베기", "바람 노래", "물결 치유", "방패 돌진", "떡메 강타", "한 맺힌 가락", "명부 선고", "여우불", "수호진", "호위의 일격",
+        "기타 강타", "트로트 열창", "가야금 파동", "아이돌 킥", "안무 일격", "방울 결계", "통나무 강타", "달빛 치유")
+    var partySlots by remember { mutableStateOf(List(3) { prefs.getInt("party_$it", it).coerceIn(0, 17) }) }
     var partyReplaceSlot by remember { mutableIntStateOf(2) } // 편성 UI에서 교체할 자리
-    val partyJoined = listOf(true, true, true, mungchiJoined, tteokJoined, ghostJoined, reaperJoined, gumihoJoined, jangseungJoined, danwooJoined)
+    val partyJoined = listOf(true, true, true, mungchiJoined, tteokJoined, ghostJoined, reaperJoined, gumihoJoined, jangseungJoined, danwooJoined) +
+        gachaLevels.map { it > 0 }
     val effectiveParty: List<Int> = run {
         val picked = partySlots.filter { partyJoined[it] }.distinct().toMutableList()
-        for (id in 0..9) { if (picked.size >= 3) break; if (partyJoined[id] && id !in picked) picked.add(id) }
+        for (id in 0..17) { if (picked.size >= 3) break; if (partyJoined[id] && id !in picked) picked.add(id) }
         picked.take(3)
     }
-    val gachaGradeRank = listOf(0, 0, 1, 1, 2, 4, 3, 4) // 일반<희귀<영웅<전설<UR
+    val gachaGradeRank = listOf(0, 0, 1, 1, 1, 2, 2, 2) // 일반<희귀<전설 3단계(기획서 단순화)
     val effectiveGachaGuest = when {
         gachaGuest in 0..7 && gachaLevels[gachaGuest] > 0 -> gachaGuest
         else -> (0..7).filter { gachaLevels[it] > 0 }
             .maxWithOrNull(compareBy({ gachaGradeRank[it] }, { gachaLevels[it] })) ?: -1
     }
     val gachaNames = listOf("길거리 버스커", "트로트 지망생", "국악 전공생", "아이돌 연습생", "안무가", "무속인 집안 딸", "산도깨비 두령", "달빛 도깨비")
-    val gachaGrades = listOf("일반", "일반", "희귀", "희귀", "영웅", "UR", "전설", "UR")
+    val gachaGrades = listOf("일반", "일반", "희귀", "희귀", "희귀", "전설", "전설", "전설")
     val gachaSpecies = listOf("인간", "인간", "인간", "인간", "인간", "인간", "도깨비", "도깨비")
     fun gachaEffect(index: Int, level: Int) = when (index) {
         0 -> "응원 팬심 +${level}"
@@ -638,8 +642,8 @@ private fun StageScreen() {
     // 미보유는 검은 실루엣으로 가려 수집욕을 유지하고, 보유하면 컬러로 보여준다.
     var gachaPortraits by remember { mutableStateOf<List<ImageBitmap>>(emptyList()) }
     var gachaPortraitsLoading by remember { mutableStateOf(false) }
-    LaunchedEffect(tab) {
-        if (tab == "도감" && gachaPortraits.isEmpty() && !gachaPortraitsLoading) {
+    LaunchedEffect(tab, effectiveParty) {
+        if ((tab == "도감" || effectiveParty.any { it >= 10 }) && gachaPortraits.isEmpty() && !gachaPortraitsLoading) {
             gachaPortraitsLoading = true
             preloadScope.launch {
                 try {
@@ -1162,7 +1166,7 @@ private fun StageScreen() {
     }
 
     // 뽑기 1회 팬심 800. 확률은 화면 표기와 같은 값으로 굴린다(표기=실제).
-    // UR 2%(인간·도깨비 각 1%) · 전설 5% · 영웅 10% · 희귀 28% · 일반 55%, 등급 안에서는 균등.
+    // 전설 7% · 희귀 33% · 일반 60%, 등급 안에서는 균등(등급 3단계 단순화).
     fun drawGacha() {
         if (fans < 800) {
             notice = "팬심이 ${800 - fans} 부족해. 무대에서 응원해 모아봐"
@@ -1171,11 +1175,9 @@ private fun StageScreen() {
         fans -= 800
         val roll = Random.nextInt(10000)
         val index = when {
-            roll < 200 -> if (roll < 100) 5 else 7
-            roll < 700 -> 6
-            roll < 1700 -> 4
-            roll < 4500 -> if (roll % 2 == 0) 2 else 3
-            else -> if (roll % 2 == 0) 0 else 1
+            roll < 700 -> 5 + roll % 3
+            roll < 4000 -> 2 + roll % 3
+            else -> roll % 2
         }
         val level = gachaLevels[index]
         if (level >= 10) {
@@ -1226,7 +1228,8 @@ private fun StageScreen() {
         // 그 동료의 춤 프레임이 무대에 선다. 자리: 슬롯0 왼쪽 앞, 슬롯1 오른쪽 뒤, 슬롯2 오른쪽 앞.
         val stageDanceFrames = listOf(purpleFrames, mintFrames, pinkFrames, mungchiDanceFrames,
             tteokDanceFrames, ghostDanceFrames, reaperDanceFrames, gumihoDanceFrames,
-            jangseungDanceFrames, danwooDanceFrames)
+            jangseungDanceFrames, danwooDanceFrames) +
+            (0..7).map { gi -> gachaPortraits.getOrNull(gi)?.let { listOf(it, it, it, it) } ?: emptyList() }
         effectiveParty.forEachIndexed { slot, id ->
             val frames = stageDanceFrames[id]
             if (frames.isNotEmpty()) {
@@ -1457,7 +1460,7 @@ private fun StageScreen() {
                         },
                     color = Color(0xFFE6DEFF), fontSize = 14.sp, textAlign = TextAlign.Center
                 )
-                Text("앱을 닫아도 팬심·재료·레벨은 저장돼 · v0.70",
+                Text("앱을 닫아도 팬심·재료·레벨은 저장돼 · v0.71",
                     color = Color(0xFFBEB4DC), fontSize = 12.sp)
                 Text("📖 오프닝 다시 보기", color = Color(0xFF9BE8C8), fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
@@ -1490,7 +1493,7 @@ private fun StageScreen() {
                 Text("편성된 동료를 눌러 교체할 자리를 고른 뒤, 합류한 다른 동료를 눌러. 무대와 전투에 편성한 3명만 서고 빠진 동료 패시브는 그대로 적용돼.",
                     color = Color(0xFFBEB4DC), fontSize = 12.sp, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(6.dp))
-                (0..9).chunked(5).forEach { rowIds ->
+                (0..17).chunked(5).forEach { rowIds ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         rowIds.forEach { id ->
                             val joined = partyJoined[id]
@@ -1598,9 +1601,9 @@ private fun StageScreen() {
                     ) { buyOrEquipSkin(index) }
                 }
                 Spacer(Modifier.height(12.dp))
-                Text("동료 뽑기 (인간 6 · 도깨비 2 · UR 양쪽 각 1명)",
+                Text("동료 뽑기 (인간 6 · 도깨비 2 · 전설 양쪽)",
                     color = Color(0xFFFF9EC7), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                Text("UR 2% · 전설 5% · 영웅 10% · 희귀 28% · 일반 55% · 중복은 레벨 +1 (최대 10)\n보유 ${gachaLevels.count { it > 0 }}/8명 · 패시브는 바로 적용돼 (도감에서 확인)",
+                Text("전설 7% · 희귀 33% · 일반 60% · 중복은 레벨 +1 (최대 10)\n보유 ${gachaLevels.count { it > 0 }}/8명 · 패시브는 바로 적용돼 · 뽑은 동료는 파티 편성 가능",
                     color = Color(0xFFE6DEFF), fontSize = 12.sp, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(8.dp))
                 ActionButton(
@@ -2123,7 +2126,9 @@ private fun StageScreen() {
             // 대표 스킬로 바꿨다. 각자 쿨다운과 실제 효과가 있고, 자동전투
             // 스킬(별빛 스텝 등)과 별개로 직접 눌러 개입한다.
             val skillColors = listOf(Color(0xFFB79CFF), Color(0xFF6CE8A8), Color(0xFFFF9EC7), Color(0xFFFFB450),
-                Color(0xFFFFD25A), Color(0xFFC8BEFF), Color(0xFF8A9CFF), Color(0xFFFF9E5A), Color(0xFF6CE8A8), Color(0xFF5AC8FF))
+                Color(0xFFFFD25A), Color(0xFFC8BEFF), Color(0xFF8A9CFF), Color(0xFFFF9E5A), Color(0xFF6CE8A8), Color(0xFF5AC8FF),
+                Color(0xFFFFB450), Color(0xFF2EE6C8), Color(0xFF6CE8A8), Color(0xFF5AC8FF),
+                Color(0xFFFF9EC7), Color(0xFFFF7A59), Color(0xFF8FE388), Color(0xFFB79CFF))
             val skillDefs = listOf(Triple("도연", "울림 파동", Color(0xFFFFB450))) +
                 effectiveParty.map { Triple(partyNames[it], partySkills[it], skillColors[it]) }
             val skillCooldowns = listOf(6f, 9f, 10f, 12f)
@@ -2131,8 +2136,8 @@ private fun StageScreen() {
                 if (victory || defeated || enemyHp <= 0) return
                 if (timeSec < skillReadyAt[index]) return
                 val memberId = if (index == 0) -1 else effectiveParty[index - 1]
-                val isHeal = memberId == 2 || memberId == 8
-                val isGauge = memberId == 1 || memberId == 5
+                val isHeal = memberId == 2 || memberId == 8 || memberId == 17
+                val isGauge = memberId == 1 || memberId == 5 || memberId == 11 || memberId == 15
                 if (isHeal && partyHp >= partyMaxHp) {
                     notice = "아군 체력이 가득해"
                     return
@@ -2226,7 +2231,7 @@ private fun StageScreen() {
                 // 크기는 너비 비율, 높이는 높이 비율로 잡아 기기 비율이 달라도 유지된다.
                 val partyBitmaps = listOf(purpleBattle, mintBattle, pinkBattle, assets.mungchiBattle,
                     assets.tteokBattle, assets.ghostBattle, assets.reaperBattle, assets.gumihoBattle,
-                    assets.jangseungBattle, assets.danwooBattle)
+                    assets.jangseungBattle, assets.danwooBattle) + assets.gachaBattle
                 // 옛 공격 영상 프레임은 웃는 춤 자세라 쓰지 않는다. 새 전투 자세
                 // 스프라이트로 돌진(위쪽 적 방향)만 얹어 표정·자세 일관성을 지킨다.
                 BattleUnit(partyBitmaps[effectiveParty[1]], listOf(partyBitmaps[effectiveParty[1]], partyBitmaps[effectiveParty[1]]),
@@ -2273,7 +2278,7 @@ private fun StageScreen() {
                             .graphicsLayer { alpha = 1f - victoryProgress },
                             horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                                if (isBossSlot) enemyName else if (isBoss) "그림자 호위" else enemyName,
+                                if (isBossSlot) enemyName else listOf("그림자 궁수", "그림자 망령", "그림자 거한")[segIdx],
                                 color = if (isBossSlot) Color(0xFFFFD25A) else slotTints[segIdx],
                                 fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
                                 modifier = Modifier.background(
@@ -2319,14 +2324,16 @@ private fun StageScreen() {
                                     .background(Color.Black.copy(alpha = 0.42f -
                                         (if (segIdx == targetSeg) hitDecay else 0f) * 0.1f)))
                                 val slotHitDecay = if (segIdx == targetSeg) hitDecay else 0f
-                                val idlePos = ((timeSec + segIdx * 0.7f) % 3f) / 3f * shadowFrames.size
-                                val idleFrame = idlePos.toInt().coerceIn(0, shadowFrames.size - 1)
-                                val idlePrev = (idleFrame + shadowFrames.size - 1) % shadowFrames.size
-                                val idleFade = ((idlePos % 1f) / 0.25f).coerceIn(0f, 1f)
+                                // 적 3종 외형 차별화: 앞 거한·뒤 망령/궁수, 보스 자리는 거한(왕전은 도깨비왕).
+                                val enemyBitmap = when {
+                                    isBossSlot -> assets.enemyVariants[0]
+                                    else -> listOf(assets.enemyVariants[2], assets.enemyVariants[1], assets.enemyVariants[0])[segIdx]
+                                }
+                                val enemyBreath = 1f + 0.014f * sin(timeSec * 2.3f + segIdx * 1.7f)
                                 val enemyHitFilter = if (segIdx == targetSeg && hitFresh) ColorFilter.tint(
                                     Color.White.copy(alpha = hitDecay * 0.35f), BlendMode.SrcAtop
                                 ) else if (isKing && segIdx == 0) null
-                                else ColorFilter.tint(slotTints[segIdx].copy(alpha = 0.16f), BlendMode.SrcAtop)
+                                else ColorFilter.tint(slotTints[segIdx].copy(alpha = 0.08f), BlendMode.SrcAtop)
                                 if (isKing && segIdx == 0) {
                                     val kingBreath = 1f + 0.012f * sin(timeSec * 2.1f)
                                     Image(bitmap = kingBattle, contentDescription = enemyName,
@@ -2340,28 +2347,15 @@ private fun StageScreen() {
                                             },
                                         colorFilter = enemyHitFilter, contentScale = ContentScale.Fit)
                                 } else {
-                                    if (idleFade < 1f) {
-                                        Image(bitmap = shadowFrames[idlePrev], contentDescription = null,
-                                            modifier = Modifier.height(eSize.dp).width(eWidth.dp).padding(bottom = 5.dp)
-                                                .graphicsLayer {
-                                                    transformOrigin = TransformOrigin(0.5f, 1f)
-                                                    translationY = -slotHitDecay * 5f
-                                                    translationX = sin(hitAge * 70f) * 7f * slotHitDecay + slotHitDecay * 10f
-                                                    scaleY = 1f - slotHitDecay * 0.07f
-                                                    scaleX = 1f + slotHitDecay * 0.05f
-                                                },
-                                            colorFilter = enemyHitFilter, contentScale = ContentScale.Fit)
-                                    }
-                                    Image(bitmap = shadowFrames[idleFrame],
+                                    Image(bitmap = enemyBitmap,
                                         contentDescription = enemyName,
                                         modifier = Modifier.height(eSize.dp).width(eWidth.dp).padding(bottom = 5.dp)
                                             .graphicsLayer {
                                                 transformOrigin = TransformOrigin(0.5f, 1f)
-                                                alpha = idleFade
                                                 translationY = -slotHitDecay * 5f
                                                 translationX = sin(hitAge * 70f) * 7f * slotHitDecay + slotHitDecay * 10f
-                                                scaleY = 1f - slotHitDecay * 0.07f
-                                                scaleX = 1f + slotHitDecay * 0.05f
+                                                scaleY = enemyBreath * (1f - slotHitDecay * 0.07f)
+                                                scaleX = (2f - enemyBreath) * (1f + slotHitDecay * 0.05f)
                                             },
                                         colorFilter = enemyHitFilter, contentScale = ContentScale.Fit)
                                 }
@@ -3011,6 +3005,8 @@ private class BattleAssets(
     val gumihoBattle: ImageBitmap,
     val jangseungBattle: ImageBitmap,
     val danwooBattle: ImageBitmap,
+    val gachaBattle: List<ImageBitmap>,
+    val enemyVariants: List<ImageBitmap>,
     val kingBattle: ImageBitmap,
     val mungchiIdle: List<ImageBitmap>,
     val heroAtk: List<ImageBitmap>,
@@ -3023,7 +3019,7 @@ private class BattleAssets(
 private fun loadBattleAssets(context: Context): BattleAssets = BattleAssets(
     bg = GameAssets.loadBitmap(context, "battle_bg.b64"),
     // 적 대기: AI 마젠타 루프 영상(3초)에서 추출한 18프레임, 발 baseline 고정
-    shadowFrames = (0..17).map { GameAssets.loadBitmap(context, "shadow_idle_$it.b64") },
+    shadowFrames = emptyList(), // 옛 단일 그림자 프레임 미사용(v0.71 적 3종 외형)
     // 전투 전용 3/4 스프라이트: 몸은 우상단 적을 향하고 얼굴은 3/4로 보인다 (뒤통수 아님)
     heroBattle = GameAssets.loadBitmap(context, "hero_battle.b64"),
     purpleBattle = GameAssets.loadBitmap(context, "purple_battle.b64"),
@@ -3043,6 +3039,11 @@ private fun loadBattleAssets(context: Context): BattleAssets = BattleAssets(
     jangseungBattle = GameAssets.loadBitmap(context, "jangseung_battle.b64"),
     // 단우 전투 스프라이트: 초상과 같은 인물로 생성해 마젠타 키잉 (360x480)
     danwooBattle = GameAssets.loadBitmap(context, "danwoo_battle.b64"),
+    // 뽑기 동료 8명 전투 스프라이트: 초상과 같은 인물, 진지한 전투 자세 (360x480)
+    gachaBattle = (0..7).map { GameAssets.loadBitmap(context, "gacha_battle_$it.b64") },
+    // 적 3종: 거한·망령·궁수 (420x420)
+    enemyVariants = listOf("enemy_brute.b64", "enemy_ghost.b64", "enemy_archer.b64")
+        .map { GameAssets.loadBitmap(context, it) },
     // 도깨비왕 전용 스프라이트: 주인공과 같은 스타일로 생성해 마젠타 키잉 (375x620)
     kingBattle = GameAssets.loadBitmap(context, "king_battle.b64"),
     // 뭉치 대기: 마젠타 루프 영상(3초)에서 추출한 18프레임, 발 baseline 고정.
