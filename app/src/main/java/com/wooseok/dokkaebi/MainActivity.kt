@@ -1468,7 +1468,7 @@ private fun StageScreen() {
                 Text(
                     "도연 Lv.$heroLevel · 공격력 ${atkPercent}% · 재료 ${materials}개\n" +
                         "진화 ${evolutionStage}단계 $evolutionTitle · 울림 폭발 +${(evolutionStage - 1) * 15}% · " +
-                        (nextEvolutionLevel?.let { "다음 진화 Lv.$it까지 ${it - heroLevel}레벨" } ?: "최종 진화 완료") + "\n" +
+                        (nextEvolutionLevel?.let { "다음 진화 Lv.${it}까지 ${it - heroLevel}레벨" } ?: "최종 진화 완료") + "\n" +
                         "장비 $equipName +$equipTier (전원 데미지 +${equipTier * 5}%) · 강화는 시장에서\n" +
                         "팬심 ♥$fans 보유 · 동료 강화 = 데미지 +10%",
                     color = Color(0xFFE6DEFF), fontSize = 14.sp, textAlign = TextAlign.Center
