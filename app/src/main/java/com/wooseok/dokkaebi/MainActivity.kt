@@ -176,7 +176,13 @@ private fun StageScreen() {
     // 합동 무대의 수호자로 합류한다. 효과는 수호의 울림: 방 클리어 체력
     // 회복 30% -> 40%. 합류 시점이 엔딩 이후라 최종전 밸런스는 그대로고,
     // 심연 반복 도전(7단계부터, 단계마다 반격 +20%)의 버티는 힘이 된다.
-    val jangseungJoined = dungeonClears >= 6
+    // 시험 합류(v0.73): 장승은 7단계 보스 시험을 이기면 합류한다. 이미 합류한
+    // 기존 세이브(dungeonClears>=6)는 trial_v73 마커가 없을 때만 합류로 승계하고,
+    // 마커가 생긴 뒤에는 시험을 이겨야만 합류한다(세이브 보존).
+    var jangseungJoined by remember {
+        mutableStateOf(prefs.getBoolean("jangseung_joined", false) ||
+            (!prefs.getBoolean("trial_v73", false) && dungeonClears >= 6))
+    }
     val roomHealPercent = if (jangseungJoined) 40 else 30
     var showJangseungJoin by remember { mutableStateOf(false) }
     // 마지막 스토리 합류 동료 호위대장 단우: 왕자 호위대장이 걱정돼 몰래 쫓아와
@@ -299,35 +305,37 @@ private fun StageScreen() {
     // 8명 전원을 세우면 대형이 과밀해 대표 게스트 1명만 무대 왼쪽 앞줄에 선다(v0.64). 전투는 v0.66부터 4인 고정이라 게스트를 표시하지 않는다.
     // 대표는 도감 카드 탭으로 바꾸고, 고른 적이 없으면 보유 중 최고 등급·레벨이 자동으로 선다.
     // 중복은 그 동료 레벨 +1(상한 10), 상한 중복은 팬심 400 환급. 레벨은 gacha_0..7로 저장.
-    var gachaLevels by remember { mutableStateOf(List(8) { prefs.getInt("gacha_$it", 0).coerceIn(0, 10) }) }
+    var gachaLevels by remember { mutableStateOf(List(12) { prefs.getInt("gacha_$it", 0).coerceIn(0, 10) }) }
     var lastGacha by remember { mutableStateOf("") }
-    var gachaGuest by remember { mutableIntStateOf(prefs.getInt("gacha_guest", -1).coerceIn(-1, 7)) }
+    var gachaGuest by remember { mutableIntStateOf(prefs.getInt("gacha_guest", -1).coerceIn(-1, 11)) }
     // 파티 편성(기획서: 도연 필수+선택 3명, 전방2/후방2). 시작 동료 3명과
     // 합류한 스토리 동료 7명 중에서 고른다. 뽑기 동료는 전투 스프라이트가
     // 아직 없어 편성 후보에서 빼고 패시브+대표 게스트로만 활용한다.
     // 0..9 시작·스토리 동료, 10..17 뽑기 동료(전투 스프라이트 신규 제작으로 편성 후보 합류).
     val partyNames = listOf("보라", "초록", "하랑", "뭉치", "떡 장수", "처녀귀신", "저승사자", "아기 구미호", "장승 수호자", "단우",
-        "길거리 버스커", "트로트 지망생", "국악 전공생", "아이돌 연습생", "안무가", "무속인 집안 딸", "산도깨비 두령", "달빛 도깨비")
+        "길거리 버스커", "트로트 지망생", "국악 전공생", "아이돌 연습생", "안무가", "무속인 집안 딸", "산도깨비 두령", "달빛 도깨비",
+        "별빛 점성술사", "불꽃 대장장이", "벚꽃 무녀", "심연 가수")
     val partySkills = listOf("별빛 베기", "바람 노래", "물결 치유", "방패 돌진", "떡메 강타", "한 맺힌 가락", "명부 선고", "여우불", "수호진", "호위의 일격",
-        "기타 강타", "트로트 열창", "가야금 파동", "아이돌 킥", "안무 일격", "방울 결계", "통나무 강타", "달빛 치유")
-    var partySlots by remember { mutableStateOf(List(3) { prefs.getInt("party_$it", it).coerceIn(0, 17) }) }
+        "기타 강타", "트로트 열창", "가야금 파동", "아이돌 킥", "안무 일격", "방울 결계", "통나무 강타", "달빛 치유",
+        "별자리 예언", "불꽃 망치", "벚꽃 치유", "심연 열창")
+    var partySlots by remember { mutableStateOf(List(3) { prefs.getInt("party_$it", it).coerceIn(0, 21) }) }
     var partyReplaceSlot by remember { mutableIntStateOf(2) } // 편성 UI에서 교체할 자리
     val partyJoined = listOf(true, true, true, mungchiJoined, tteokJoined, ghostJoined, reaperJoined, gumihoJoined, jangseungJoined, danwooJoined) +
         gachaLevels.map { it > 0 }
     val effectiveParty: List<Int> = run {
         val picked = partySlots.filter { partyJoined[it] }.distinct().toMutableList()
-        for (id in 0..17) { if (picked.size >= 3) break; if (partyJoined[id] && id !in picked) picked.add(id) }
+        for (id in 0..21) { if (picked.size >= 3) break; if (partyJoined[id] && id !in picked) picked.add(id) }
         picked.take(3)
     }
-    val gachaGradeRank = listOf(0, 0, 1, 1, 1, 2, 2, 2) // 일반<희귀<전설 3단계(기획서 단순화)
+    val gachaGradeRank = listOf(0, 0, 1, 1, 1, 2, 2, 2, 1, 1, 2, 2) // 일반<희귀<전설 3단계(기획서 단순화)
     val effectiveGachaGuest = when {
-        gachaGuest in 0..7 && gachaLevels[gachaGuest] > 0 -> gachaGuest
-        else -> (0..7).filter { gachaLevels[it] > 0 }
+        gachaGuest in 0..11 && gachaLevels[gachaGuest] > 0 -> gachaGuest
+        else -> (0..11).filter { gachaLevels[it] > 0 }
             .maxWithOrNull(compareBy({ gachaGradeRank[it] }, { gachaLevels[it] })) ?: -1
     }
-    val gachaNames = listOf("길거리 버스커", "트로트 지망생", "국악 전공생", "아이돌 연습생", "안무가", "무속인 집안 딸", "산도깨비 두령", "달빛 도깨비")
-    val gachaGrades = listOf("일반", "일반", "희귀", "희귀", "희귀", "전설", "전설", "전설")
-    val gachaSpecies = listOf("인간", "인간", "인간", "인간", "인간", "인간", "도깨비", "도깨비")
+    val gachaNames = listOf("길거리 버스커", "트로트 지망생", "국악 전공생", "아이돌 연습생", "안무가", "무속인 집안 딸", "산도깨비 두령", "달빛 도깨비", "별빛 점성술사", "불꽃 대장장이", "벚꽃 무녀", "심연 가수")
+    val gachaGrades = listOf("일반", "일반", "희귀", "희귀", "희귀", "전설", "전설", "전설", "희귀", "희귀", "전설", "전설")
+    val gachaSpecies = listOf("인간", "인간", "인간", "인간", "인간", "인간", "도깨비", "도깨비", "인간", "도깨비", "인간", "도깨비")
     fun gachaEffect(index: Int, level: Int) = when (index) {
         0 -> "응원 팬심 +${level}"
         1 -> "던전 방 클리어 팬심 +${level * 10}"
@@ -336,11 +344,15 @@ private fun StageScreen() {
         4 -> "전원 데미지 +${level * 2}%"
         5 -> "전원 데미지 +${level * 3}%"
         6 -> "아군 최대 체력 +${level * 40}"
-        else -> "적 반격 피해 -${level * 2}%"
+        7 -> "적 반격 피해 -${level * 2}%"
+        8 -> "전원 데미지 +${level * 2}%"
+        9 -> "아군 최대 체력 +${level * 30}"
+        10 -> "응원 팬심 +${level * 2}"
+        else -> "전원 데미지 +${level * 3}%"
     }
-    val gachaAtkPercent = 100 + gachaLevels[2] + gachaLevels[4] * 2 + gachaLevels[5] * 3
-    val gachaHpBonus = gachaLevels[3] * 20 + gachaLevels[6] * 40
-    val gachaFanBonus = gachaLevels[0]
+    val gachaAtkPercent = 100 + gachaLevels[2] + gachaLevels[4] * 2 + gachaLevels[5] * 3 + gachaLevels[8] * 2 + gachaLevels[11] * 3
+    val gachaHpBonus = gachaLevels[3] * 20 + gachaLevels[6] * 40 + gachaLevels[9] * 30
+    val gachaFanBonus = gachaLevels[0] + gachaLevels[10] * 2
     val gachaDungeonFanBonus = gachaLevels[1] * 10
     val gachaCounterPercent = 100 - gachaLevels[7] * 2
     val nextEvolutionLevel = listOf(20, 25, 30, 35).firstOrNull { heroLevel < it }
@@ -388,7 +400,7 @@ private fun StageScreen() {
     }
 
     // 핵심 수치가 바뀔 때마다 저장한다. 자동 응원 중 팬심이 자주 바뀌므로 apply()로 비동기 기록한다.
-    LaunchedEffect(fans, materials, heroLevel, purpleLevel, mintLevel, pinkLevel, combo, bursts, questDone, soundOn, dungeonClears, danwooJoined, equipTier, skinOwnedMask, skinEquipped, gachaLevels, gachaGuest, introSeen, partySlots) {
+    LaunchedEffect(fans, materials, heroLevel, purpleLevel, mintLevel, pinkLevel, combo, bursts, questDone, soundOn, dungeonClears, danwooJoined, jangseungJoined, equipTier, skinOwnedMask, skinEquipped, gachaLevels, gachaGuest, introSeen, partySlots) {
         val editor = prefs.edit()
             .putInt("fans", fans)
             .putInt("materials", materials)
@@ -402,6 +414,8 @@ private fun StageScreen() {
             .putBoolean("sound_on", soundOn)
             .putInt("dungeon_clears", dungeonClears)
             .putBoolean("danwoo_joined", danwooJoined)
+            .putBoolean("jangseung_joined", jangseungJoined)
+            .putBoolean("trial_v73", true)
             .putBoolean("intro_seen", introSeen)
             .putInt("equip_tier", equipTier)
             .putInt("skin_owned_mask", skinOwnedMask)
@@ -661,7 +675,7 @@ private fun StageScreen() {
             preloadScope.launch {
                 try {
                     gachaPortraits = withContext(Dispatchers.IO) {
-                        (0..7).map {
+                        (0..11).map {
                             GameAssets.loadBitmap(context.applicationContext, "gacha_$it.b64")
                         }
                     }
@@ -900,7 +914,7 @@ private fun StageScreen() {
         if (!inBattle || !battleReady) return@LaunchedEffect
         var turn = 0
         while (inBattle) {
-            delay(520) // + 준비 모션 380ms = 기존 턴 주기 900ms 유지
+            delay(1050) // 한 명씩 크게: 준비 모션 500ms 포함 약 1.55초 간격으로 한 명만 움직인다
             if (victory || defeated) continue // 승리 포즈·전멸 연출 동안 전투 정지
             turn += 1
             // 보스(7방)만 음파 울림 공격: 울림 게이지를 깎아 개입 타이밍을 흔든다
@@ -920,12 +934,12 @@ private fun StageScreen() {
             attacker = turn % 4
             attackStart = timeSec
             attackUlt = false
-            delay(380) // 준비->중간->필살기 자세가 정점에 닿을 때 데미지가 들어간다
+            delay(500) // 준비->중간->필살기 자세가 정점에 닿을 때 데미지가 들어간다
             if (!inBattle || victory || defeated || enemyHp <= 0) continue
             // 치명타를 공격자 주기와 같은 4로 잡으면 주인공 턴에만 치명타가 뜬다(동료는 영원히 없음).
             // 5턴 주기로 어긋나게 둬 네 명 모두 돌아가며 치명타를 낸다.
             val crit = turn % 5 == 3
-            var dmg = 180 + (turn * 37) % 160
+            var dmg = (180 + (turn * 37) % 160) * 160 / 100 // 템포를 늦춘 만큼 한 방을 크게
             if (crit) dmg *= 3
             if (questDone) dmg = dmg * 120 / 100
             dmg = dmg * atkPercent / 100
@@ -993,7 +1007,7 @@ private fun StageScreen() {
             // 예전 40+방*18은 버프 없이도 자동전투만으로 클리어돼 공연 버프 전제가 깨져 있었다.
             // 처치한 턴에는 반격하지 않는다. 보스 음파(게이지 감소)와는 별개다.
             if (enemyHp > 0 && turn % 4 == 2) {
-                var enemyDmg = (45 + room * 20) * (100 + dungeonClears * 20) / 100 // 단계마다 반격 +20%
+                var enemyDmg = (45 + room * 20) * (100 + dungeonClears * 20) / 100 * 130 / 100 // 반격 간격이 길어진 만큼 한 방을 크게 // 단계마다 반격 +20%
                 if (mungchiJoined) enemyDmg = enemyDmg * 85 / 100 // 뭉치 방패: 반격 피해 -15%
                 enemyDmg = enemyDmg * gachaCounterPercent / 100 // 달빛 도깨비 패시브
                 // 앞 적부터 구간이 비므로 남은 HP 비율로 반격할 적을 고른다.
@@ -1053,6 +1067,9 @@ private fun StageScreen() {
             victoryProgress = 0f
             if (room >= 7) {
                 inBattle = false
+                // 장승 시험(7단계 보스)을 이기면 합류 연출 후 편성 가능해진다.
+                val jangseungTrialWon = dungeonClears == 6 && !jangseungJoined
+                if (jangseungTrialWon) { jangseungJoined = true; showJangseungJoin = true }
                 dungeonClears += 1 // 다음 단계 개방. 승리 포즈가 끝난 뒤라 보상 표시는 옛 단계 기준 그대로다
                 if (dungeonClears == 1) showMungchiJoin = true // 공지 한 줄로 지나가지 않게 합류 연출을 띄운다
                 if (dungeonClears == 2) showTteokJoin = true // 떡 장수 합류 연출도 전환 순간에만
@@ -1061,10 +1078,11 @@ private fun StageScreen() {
                 if (dungeonClears == 5) showGumihoJoin = true // 구미호 합류 연출도 전환 순간에만
                 if (dungeonClears == 6) {
                     showEnding = true // 도깨비왕전 승리=금지령 해제 엔딩
-                    showJangseungJoin = true // 엔딩을 닫으면 장승 합류 연출이 이어진다(엔딩이 위에 그려짐)
                 }
-                notice = if (dungeonClears == 6)
-                    "도깨비왕에게 인정받았어! 음악·춤 금지령이 풀렸어"
+                notice = if (jangseungTrialWon)
+                    "장승 수호자의 시험을 이겼어! 장승이 합류했어 (수호의 울림: 방 클리어 회복 40%)"
+                else if (dungeonClears == 6)
+                    "도깨비왕에게 인정받았어! 금지령이 풀렸어. 다음 단계 7방에서 장승 수호자가 시험을 기다려"
                 else if (dungeonClears == 1)
                     "궁궐 외곽 1단계 클리어! 소꿉친구 뭉치가 합류했어 (뭉치 방패: 반격 -15%)"
                 else if (dungeonClears == 2)
@@ -1079,8 +1097,18 @@ private fun StageScreen() {
                     "${dungeonStageIdentity(dungeonClears).first} ${dungeonClears}단계 클리어! 다음은 ${dungeonStageIdentity(dungeonClears + 1).first} ${dungeonClears + 1}단계, 시장에서 강화하고 도전해봐"
                 room = 1
             } else {
+                // 단우 시험(6단계 6방)을 이기면 그 자리에서 합류해 왕전에 함께 선다.
+                val danwooTrialWon = room == 6 && dungeonClears == 5 && !danwooJoined
+                if (danwooTrialWon) { danwooJoined = true; showDanwooJoin = true }
                 room += 1
-                notice = "${room - 1}방 클리어! ${room}방 ${enemyIdentity(room).first} 등장"
+                notice = when {
+                    danwooTrialWon -> "단우의 시험을 이겼어! 단우가 합류했어 (호위의 일격 +15%). 이제 도깨비왕전이야"
+                    room == 6 && dungeonClears == 5 && !danwooJoined ->
+                        "6방 호위대장 단우의 시험! 이기면 단우가 합류해"
+                    room >= 7 && dungeonClears in 0..4 ->
+                        "7방 보스 시험! 이기면 동료가 합류해"
+                    else -> "${room - 1}방 클리어! ${room}방 ${enemyIdentity(room).first} 등장"
+                }
             }
             enemyHp = enemyMaxHp(room)
             for (i in 9 downTo 0) { delay(30); roomFade = i / 10f }
@@ -1206,9 +1234,10 @@ private fun StageScreen() {
         }
         fans -= 800
         val roll = Random.nextInt(10000)
+        // 뽑기 전용 12명(스토리 동료와 분리). 전설 7%·희귀 33%·일반 60%, 등급 안 균등.
         val index = when {
-            roll < 700 -> 5 + roll % 3
-            roll < 4000 -> 2 + roll % 3
+            roll < 700 -> listOf(5, 6, 7, 10, 11)[roll % 5]
+            roll < 4000 -> listOf(2, 3, 4, 8, 9)[roll % 5]
             else -> roll % 2
         }
         val level = gachaLevels[index]
@@ -1261,7 +1290,7 @@ private fun StageScreen() {
         val stageDanceFrames = listOf(purpleFrames, mintFrames, pinkFrames, mungchiDanceFrames,
             tteokDanceFrames, ghostDanceFrames, reaperDanceFrames, gumihoDanceFrames,
             jangseungDanceFrames, danwooDanceFrames) +
-            (0..7).map { gi -> gachaPortraits.getOrNull(gi)?.let { listOf(it, it, it, it) } ?: emptyList() }
+            (0..11).map { gi -> gachaPortraits.getOrNull(gi)?.let { listOf(it, it, it, it) } ?: emptyList() }
         effectiveParty.forEachIndexed { slot, id ->
             val frames = stageDanceFrames[id]
             if (frames.isNotEmpty()) {
@@ -1492,7 +1521,7 @@ private fun StageScreen() {
                         },
                     color = Color(0xFFE6DEFF), fontSize = 14.sp, textAlign = TextAlign.Center
                 )
-                Text("앱을 닫아도 팬심·재료·레벨은 저장돼 · v0.72",
+                Text("앱을 닫아도 팬심·재료·레벨은 저장돼 · v0.73",
                     color = Color(0xFFBEB4DC), fontSize = 12.sp)
                 Text("📖 오프닝 다시 보기", color = Color(0xFF9BE8C8), fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
@@ -1525,7 +1554,7 @@ private fun StageScreen() {
                 Text("편성된 동료를 눌러 교체할 자리를 고른 뒤, 합류한 다른 동료를 눌러. 무대와 전투에 편성한 3명만 서고 빠진 동료 패시브는 그대로 적용돼.",
                     color = Color(0xFFBEB4DC), fontSize = 12.sp, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(6.dp))
-                (0..17).chunked(5).forEach { rowIds ->
+                (0..21).chunked(5).forEach { rowIds ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         rowIds.forEach { id ->
                             val joined = partyJoined[id]
@@ -1635,7 +1664,7 @@ private fun StageScreen() {
                 Spacer(Modifier.height(12.dp))
                 Text("동료 뽑기 (인간 6 · 도깨비 2 · 전설 양쪽)",
                     color = Color(0xFFFF9EC7), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                Text("전설 7% · 희귀 33% · 일반 60% · 중복은 레벨 +1 (최대 10)\n보유 ${gachaLevels.count { it > 0 }}/8명 · 패시브는 바로 적용돼 · 뽑은 동료는 파티 편성 가능",
+                Text("전설 7% · 희귀 33% · 일반 60% · 중복은 레벨 +1 (최대 10)\n보유 ${gachaLevels.count { it > 0 }}/12명 · 뽑기 전용 · 패시브는 바로 적용돼 · 뽑은 동료는 파티 편성 가능",
                     color = Color(0xFFE6DEFF), fontSize = 12.sp, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(8.dp))
                 ActionButton(
@@ -1960,7 +1989,7 @@ private fun StageScreen() {
                 }
                 // 뽑기 동료 카드: 미보유는 등급·종족만, 보유는 이름·레벨·실제 패시브를 보여준다.
                 Spacer(Modifier.height(6.dp))
-                Text("뽑기 동료 ${gachaLevels.count { it > 0 }}/8 · 키우기 탭에서 팬심 800으로 뽑아\n보유 카드 탭 = 무대 대표 게스트로 세우기",
+                Text("뽑기 전용 동료 ${gachaLevels.count { it > 0 }}/12 · 키우기 탭에서 팬심 800으로 뽑아\n보유 카드 탭 = 무대 대표 게스트로 세우기",
                     color = Color(0xFFFF9EC7), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 gachaNames.forEachIndexed { index, name ->
                     val level = gachaLevels[index]
@@ -2028,32 +2057,25 @@ private fun StageScreen() {
                         "강화한 공격력이 다음 던전과 무대 퀘스트를 쉽게 해줘\n" +
                         "장비 $equipName +$equipTier · 전원 데미지 +${equipTier * 5}% · 최대 체력 +${equipTier * 30}\n" +
                         (if (mungchiJoined) "뭉치 방패 적용 중: 적 반격 피해 -15%\n"
-                         else "던전 1단계를 깨면 소꿉친구 뭉치가 합류해\n") +
+                         else "1단계 7방에서 소꿉친구 뭉치와 시험 대결! 이기면 합류해\n") +
                         (if (tteokJoined) "꿀떡 보급 적용 중: 방 클리어 재료 +1\n"
-                         else if (mungchiJoined) "던전 2단계를 깨면 떡 장수 도깨비가 합류해\n" else "") +
+                         else if (mungchiJoined) "2단계 7방에서 떡 장수 도깨비와 시험 대결! 이기면 합류해\n" else "") +
                         (if (ghostJoined) "한 맺힌 가락 적용 중: 방 클리어 게이지 +10%\n"
-                         else if (tteokJoined) "던전 3단계를 깨면 수줍은 처녀귀신이 합류해\n" else "") +
+                         else if (tteokJoined) "3단계 7방에서 처녀귀신과 시험 대결! 이기면 합류해\n" else "") +
                         (if (reaperJoined) "명부 선고 적용 중: 체력 30% 이하 적 처형 +20%\n"
-                         else if (ghostJoined) "던전 4단계를 깨면 갓 쓴 저승사자가 합류해\n" else "") +
+                         else if (ghostJoined) "4단계 7방에서 저승사자와 시험 대결! 이기면 합류해\n" else "") +
                         (if (gumihoJoined) "여우불 연사 적용 중: 자동전투 6턴마다 +15%\n"
-                         else if (reaperJoined) "던전 5단계를 깨면 아기 구미호가 합류해\n" else "") +
+                         else if (reaperJoined) "5단계 7방에서 아기 구미호와 시험 대결! 이기면 합류해\n" else "") +
                         (if (danwooJoined) "호위의 일격 적용 중: 보스방 자동전투 +15%\n"
-                         else if (gumihoJoined) "심연 궁궐(6단계)로 출발하면 호위대장 단우가 합류해\n" else "") +
+                         else if (gumihoJoined) "6단계 6방에서 호위대장 단우와 시험 대결! 이기면 합류해\n" else "") +
                         (if (jangseungJoined) "수호의 울림 적용 중: 방 클리어 체력 회복 40%\n"
-                         else if (gumihoJoined) "도깨비왕을 이기면 장승 수호자가 합류해\n" else "") +
+                         else if (gumihoJoined) "7단계 7방에서 장승 수호자와 시험 대결! 이기면 합류해\n" else "") +
                         "지금 팬심 ♥$fans · 응원 버프 ${if (questDone) "+20%" else "없음 (공연 퀘스트 필요)"}",
                     color = Color(0xFFE6DEFF), fontSize = 14.sp, textAlign = TextAlign.Center
                 )
                 Spacer(Modifier.height(14.dp))
                 ActionButton("$stageName ${dungeonStage}단계 출발 (1~7방 · 적 HP ${100 + dungeonClears * 40}%)", Color(0xFF5AC8FF), Modifier.fillMaxWidth()) {
-                    // 도깨비왕전 첫 출발 순간 단우가 앞을 막고 합류한다. 연출을
-                    // 닫고 출발 버튼을 누르면 그때 전투가 시작된다.
-                    if (dungeonStage == 6 && !danwooJoined) {
-                        danwooJoined = true
-                        showDanwooJoin = true
-                    } else {
-                        startDungeon()
-                    }
+                    startDungeon()
                 }
                 Spacer(Modifier.height(8.dp))
                 ActionButton(
@@ -2148,6 +2170,28 @@ private fun StageScreen() {
             val hitDecay = if (hitFresh) 1f - hitAge / 0.28f else 0f
             val isBoss = room >= 7
             val isKing = room >= 7 && dungeonClears == 5
+            // 시험 합류: 스토리 동료가 보스/시험 상대(보스 자리)로 서고, 이기면 합류한다.
+            // 1~5단계 7방 뭉치~구미호, 6단계 6방 단우, 7단계 7방 장승.
+            val trialId = when {
+                room >= 7 && dungeonClears in 0..4 -> 3 + dungeonClears
+                room == 6 && dungeonClears == 5 && !danwooJoined -> 9
+                room >= 7 && dungeonClears == 6 && !jangseungJoined -> 8
+                else -> -1
+            }
+            val trialStories = listOf(
+                "뭉치: 왕자님을 인간 세계에서 데려가라는 왕명을 받았어. 하지만 무대를 지키겠다는 각오를 보이면 내 방패는 왕자님 거야.",
+                "떡 장수: 금지령 때문에 시장 떡이 안 팔려. 무대가 시장을 살릴 수 있는지, 떡메로 직접 시험해보겠어!",
+                "처녀귀신: 노래를 부르다 쫓겨난 한이 있어. 내 한 맺힌 가락을 견디면, 같이 노래하고 싶어.",
+                "저승사자: 왕의 명부대로 왕자를 데려가야 한다. 명부의 운명을 거스를 울림인지, 선고로 시험하겠다.",
+                "아기 구미호: 형아 무대가 진짜인지 여우불로 시험할래! 이기면 나도 무대에 설래.",
+                "단우: 호위대장으로서 왕자님을 궁궐로 모셔가야 합니다. 저를 이기면, 그 무대를 제가 지키겠습니다.",
+                "장승 수호자: 천 년을 지킨 문이다. 합동 무대를 지킬 자격이 있는지, 마지막 시험을 치러라."
+            )
+            val trialStory = when (trialId) {
+                3 -> trialStories[0]; 4 -> trialStories[1]; 5 -> trialStories[2]
+                6 -> trialStories[3]; 7 -> trialStories[4]; 9 -> trialStories[5]
+                8 -> trialStories[6]; else -> ""
+            }
             val (enemyName, enemyColor, _) = enemyIdentity(room)
             val segBase = enemyMax / 3
             val segRem = enemyMax % 3
@@ -2165,7 +2209,8 @@ private fun StageScreen() {
             val skillColors = listOf(Color(0xFFB79CFF), Color(0xFF6CE8A8), Color(0xFFFF9EC7), Color(0xFFFFB450),
                 Color(0xFFFFD25A), Color(0xFFC8BEFF), Color(0xFF8A9CFF), Color(0xFFFF9E5A), Color(0xFF6CE8A8), Color(0xFF5AC8FF),
                 Color(0xFFFFB450), Color(0xFF2EE6C8), Color(0xFF6CE8A8), Color(0xFF5AC8FF),
-                Color(0xFFFF9EC7), Color(0xFFFF7A59), Color(0xFF8FE388), Color(0xFFB79CFF))
+                Color(0xFFFF9EC7), Color(0xFFFF7A59), Color(0xFF8FE388), Color(0xFFB79CFF),
+                Color(0xFF8A9CFF), Color(0xFFFF7A59), Color(0xFFFF9EC7), Color(0xFFB79CFF))
             val skillDefs = listOf(Triple("도연", "울림 파동", Color(0xFFFFB450))) +
                 effectiveParty.map { Triple(partyNames[it], partySkills[it], skillColors[it]) }
             val skillCooldowns = listOf(6f, 9f, 10f, 12f)
@@ -2173,8 +2218,8 @@ private fun StageScreen() {
                 if (victory || defeated || enemyHp <= 0) return
                 if (timeSec < skillReadyAt[index]) return
                 val memberId = if (index == 0) -1 else effectiveParty[index - 1]
-                val isHeal = memberId == 2 || memberId == 8 || memberId == 17
-                val isGauge = memberId == 1 || memberId == 5 || memberId == 11 || memberId == 15
+                val isHeal = memberId == 2 || memberId == 8 || memberId == 17 || memberId == 20
+                val isGauge = memberId == 1 || memberId == 5 || memberId == 11 || memberId == 15 || memberId == 18 || memberId == 21
                 if (isHeal && partyHp >= partyMaxHp) {
                     notice = "아군 체력이 가득해"
                     return
@@ -2190,7 +2235,7 @@ private fun StageScreen() {
                 // 준비->중간->필살기 자세가 정점에 닿는 순간(0.38초)에 효과를 적용한다.
                 // 그 사이 승리·전멸·나가기가 되면 효과를 버린다(쿨다운은 이미 소모).
                 preloadScope.launch {
-                    delay(380)
+                    delay(500)
                     if (!inBattle || victory || defeated || enemyHp <= 0) return@launch
                     skillLabel = "${skillDefs[index].first} · ${skillDefs[index].second}!"
                     skillTime = timeSec
@@ -2269,6 +2314,14 @@ private fun StageScreen() {
                         SoundToggle(soundOn) { toggleSound() }
                     }
                 }
+                if (trialStory.isNotEmpty() && !victory) {
+                    Text(trialStory, color = Color(0xFFFFE27A), fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                        modifier = Modifier.align(Alignment.TopCenter)
+                            .padding(top = 44.dp, start = 16.dp, end = 16.dp)
+                            .background(Color(0xFF1B1035).copy(alpha = 0.88f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 7.dp))
+                }
                 // 파티 4명: 후방(초록·하랑) 먼저, 전방(보라·도연) 나중에 그려 원근을 만든다.
                 // 전투 스프라이트·공격 프레임만 쓰고 무대 춤 프레임은 전투에 가져오지 않는다.
                 // 승리 포즈도 전투 스프라이트 그대로 제자리 환호만 한다(동작 분리).
@@ -2316,7 +2369,7 @@ private fun StageScreen() {
                 for ((pos, segIdx) in enemySlots) {
                     val hp = segHp(enemyHp, segIdx)
                     if (hp > 0) {
-                        val isBossSlot = isBoss && segIdx == 0
+                        val isBossSlot = (isBoss || trialId >= 0) && segIdx == 0
                         val eSize = (screenW * pos.third * (if (isBossSlot) 1.05f else 1f)).toInt()
                         val eWidth = eSize * 104 / 100
                         val segMax = segMaxes[segIdx]
@@ -2325,7 +2378,8 @@ private fun StageScreen() {
                             .graphicsLayer { alpha = 1f - victoryProgress },
                             horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                                if (isBossSlot) enemyName else listOf("그림자 궁수", "그림자 망령", "그림자 거한")[segIdx],
+                                if (isBossSlot && trialId >= 0) "시험 · ${partyNames[trialId]}"
+                                else if (isBossSlot) enemyName else listOf("그림자 궁수", "그림자 망령", "그림자 거한")[segIdx],
                                 color = if (isBossSlot) Color(0xFFFFD25A) else slotTints[segIdx],
                                 fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
                                 modifier = Modifier.background(
@@ -2380,7 +2434,7 @@ private fun StageScreen() {
                                 val enemyBreath = 1f + 0.014f * sin(timeSec * 2.3f + segIdx * 1.7f)
                                 val enemyHitFilter = if (segIdx == targetSeg && hitFresh) ColorFilter.tint(
                                     Color.White.copy(alpha = hitDecay * 0.45f), BlendMode.SrcAtop
-                                ) else if (isKing && segIdx == 0) null
+                                ) else if ((isKing || trialId >= 0) && segIdx == 0) null
                                 else ColorFilter.tint(slotTints[segIdx].copy(alpha = 0.08f), BlendMode.SrcAtop)
                                 // 공격 자세: 반격 시작 0.3초에 정점(아군 피격 순간), 이후 복귀.
                                 val enemyAttackAge = timeSec - enemyAttackStart
@@ -2392,6 +2446,7 @@ private fun StageScreen() {
                                     keyLerp(hitAge, listOf(0f to 0f, 0.07f to 1f, 0.34f to 1f, 0.55f to 0f))
                                 else 0f
                                 val enemyLayers: List<Pair<ImageBitmap, Float>> = when {
+                                    isBossSlot && trialId >= 0 -> listOf(partyBitmaps[trialId] to 1f)
                                     isKing && segIdx == 0 -> listOf(kingBattle to 1f)
                                     hitPos > 0f -> listOf(enemyBitmap to 1f, assets.enemyHit[variantIdx] to hitPos)
                                     atkPos > 0f -> listOf(enemyBitmap to 1f, assets.enemyAtk[variantIdx] to atkPos)
@@ -2516,7 +2571,7 @@ private fun StageScreen() {
                                 battleGauge = 0
                                 notice = "울림 폭발!"
                                 preloadScope.launch {
-                                    delay(380) // 필살기 자세 정점에서 폭발 데미지
+                                    delay(500) // 필살기 자세 정점에서 폭발 데미지
                                     if (!inBattle || victory || defeated || enemyHp <= 0) return@launch
                                     lastDamage = dmg; hitTime = timeSec; enemyHp -= dmg
                                     Sfx.hit(true)
@@ -2656,8 +2711,8 @@ private fun StageScreen() {
                         fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "\"왕자님 혼자 인간 세계에 가다니... 걱정돼서 쫓아왔어!\"\n" +
-                            "무대에서는 서툰 백댄서, 던전에서는 방패 담당이야.\n" +
+                        "\"데려가라는 왕명보다, 무대를 지키는 왕자님이 더 믿음직해!\"\n" +
+                            "시험에서 진 뭉치가 방패를 들고 합류했어.\n" +
                             "뭉치 방패: 적 반격 피해 -15% (항상 적용)",
                         color = Color(0xFFE6DEFF), fontSize = 14.sp, textAlign = TextAlign.Center
                     )
@@ -2708,8 +2763,8 @@ private fun StageScreen() {
                         fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "\"왕자님 무대, 시장에서도 소문이 자자해요. 떡 먹고 힘내요!\"\n" +
-                            "던전 방을 깰 때마다 꿀떡 보급으로 재료를 더 챙겨줘.\n" +
+                        "\"무대가 시장을 살리겠네요. 떡은 제가 댈게요!\"\n" +
+                            "시험에서 진 떡 장수가 보급 담당으로 합류했어.\n" +
                             "꿀떡 보급: 방 클리어 재료 +1 (항상 적용)",
                         color = Color(0xFFE6DEFF), fontSize = 14.sp, textAlign = TextAlign.Center
                     )
@@ -2759,8 +2814,8 @@ private fun StageScreen() {
                         fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "\"저... 노래해도 돼요? 무대 뒤에서 조용히 부를게요...\"\n" +
-                            "방을 깰 때마다 한 맺힌 가락이 울림 게이지를 채워줘.\n" +
+                        "\"제 한 맺힌 가락을 견뎠네요... 이제 같이 노래해요.\"\n" +
+                            "시험에서 진 처녀귀신이 합류했어.\n" +
                             "한 맺힌 가락: 방 클리어 울림 게이지 +10% (항상 적용)",
                         color = Color(0xFFE6DEFF), fontSize = 14.sp, textAlign = TextAlign.Center
                     )
@@ -2809,8 +2864,8 @@ private fun StageScreen() {
                         fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "\"명부에 네 이름은 없다. ...무대는, 나쁘지 않군.\"\n" +
-                            "약해진 적을 명부 선고로 마무리해줘.\n" +
+                        "\"명부의 운명을 거스르는 울림... 인정하겠다.\"\n" +
+                            "시험에서 진 저승사자가 합류했어.\n" +
                             "명부 선고: 체력 30% 이하 적 자동전투 데미지 +20% (항상 적용)",
                         color = Color(0xFFE6DEFF), fontSize = 14.sp, textAlign = TextAlign.Center
                     )
@@ -2861,7 +2916,7 @@ private fun StageScreen() {
                     Spacer(Modifier.height(8.dp))
                     Text(
                         "\"형아 무대, 나도 같이 설래! 여우불은 덤이야!\"\n" +
-                            "자동전투 6턴마다 여우불이 겹쳐 더 세게 때려줘.\n" +
+                            "시험에서 진 구미호가 합류했어.\n" +
                             "여우불 연사: 자동전투 6턴마다 데미지 +15% (항상 적용)",
                         color = Color(0xFFE6DEFF), fontSize = 14.sp, textAlign = TextAlign.Center
                     )
@@ -2913,7 +2968,7 @@ private fun StageScreen() {
                     Spacer(Modifier.height(8.dp))
                     Text(
                         "\"오래 기다렸다. 이 무대, 내가 지키마.\"\n" +
-                            "금지령이 풀린 합동 무대의 수호자로 합류했어.\n" +
+                            "시험에서 진 장승이 합동 무대의 수호자로 합류했어.\n" +
                             "수호의 울림: 방 클리어 체력 회복 40% (항상 적용)",
                         color = Color(0xFFE6DEFF), fontSize = 14.sp, textAlign = TextAlign.Center
                     )
@@ -2964,14 +3019,15 @@ private fun StageScreen() {
                     Spacer(Modifier.height(8.dp))
                     Text(
                         "\"왕자님을 데려가려 했는데... 이 무대는 지켜야겠습니다.\"\n" +
-                            "걱정돼 쫓아온 호위대장이 도깨비왕전 직전 합류했어.\n" +
+                            "시험에서 진 단우가 무대를 지키겠다며 합류했어.\n" +
                             "호위의 일격: 보스방 자동전투 데미지 +15% (항상 적용)",
                         color = Color(0xFFE6DEFF), fontSize = 14.sp, textAlign = TextAlign.Center
                     )
                     Spacer(Modifier.height(14.dp))
-                    ActionButton("단우와 함께 도깨비왕전으로 출발", Color(0xFF5AC8FF), Modifier.fillMaxWidth()) {
+                    ActionButton("무대에서 단우와 공연하기", Color(0xFF5AC8FF), Modifier.fillMaxWidth()) {
                         showDanwooJoin = false
-                        startDungeon()
+                        tab = "공연"
+                        notice = "단우가 무대 뒤에서 호위 중이야"
                     }
                     Spacer(Modifier.height(8.dp))
                     ActionButton("시장에서 한 번 더 준비하기", Color(0xFFFFB450), Modifier.fillMaxWidth()) {
@@ -3147,7 +3203,7 @@ private fun loadBattleAssets(context: Context): BattleAssets = BattleAssets(
     // 단우 전투 스프라이트: 초상과 같은 인물로 생성해 마젠타 키잉 (360x480)
     danwooBattle = GameAssets.loadBitmap(context, "danwoo_battle.b64"),
     // 뽑기 동료 8명 전투 스프라이트: 초상과 같은 인물, 진지한 전투 자세 (360x480)
-    gachaBattle = (0..7).map { GameAssets.loadBitmap(context, "gacha_battle_$it.b64") },
+    gachaBattle = (0..11).map { GameAssets.loadBitmap(context, "gacha_battle_$it.b64") },
     // 적 3종: 거한·망령·궁수 (420x420)
     enemyVariants = listOf("enemy_brute.b64", "enemy_ghost.b64", "enemy_archer.b64")
         .map { GameAssets.loadBitmap(context, it) },
@@ -3172,7 +3228,7 @@ private fun loadBattleAssets(context: Context): BattleAssets = BattleAssets(
         .map { GameAssets.loadBitmap(context, it) },
     // 네모 스킬 버튼 얼굴 사진: 도연·보라·초록·하랑은 시안 프로필, 나머지는 초상 크롭
     heroFace = GameAssets.loadBitmap(context, "hero_face.b64"),
-    partyFaces = (0..17).map { GameAssets.loadBitmap(context, "party_face_$it.b64") }
+    partyFaces = (0..21).map { GameAssets.loadBitmap(context, "party_face_$it.b64") }
 )
 
 // 키프레임 곡선: (시각, 값) 목록을 smoothstep으로 이어 모션이 뚝뚝 끊기지 않게 한다.
@@ -3199,29 +3255,29 @@ private fun BattleUnit(bitmap: ImageBitmap, seq: List<ImageBitmap>, frontBitmap:
     // -> 역순 복귀. 프레임 사이는 크로스페이드하고, 몸 이동도 같은 곡선으로
     // 준비(웅크림) -> 돌진(위쪽 적 방향) -> 복귀를 잇는다.
     // 시퀀스가 없는 동료(스토리·뽑기)는 단일 스프라이트에 이동 곡선만 얹는다.
-    val holdEnd = if (ult) 0.72f else 0.52f
-    val attacking = lunging && attackAge in 0f..(holdEnd + 0.38f)
+    val holdEnd = if (ult) 0.88f else 0.66f
+    val attacking = lunging && attackAge in 0f..(holdEnd + 0.46f)
     val framePos = if (attacking && seq.size > 1) keyLerp(attackAge, listOf(
-        0f to 0f, 0.10f to 0f, 0.24f to 1f, 0.32f to 2f, 0.42f to 3f,
-        holdEnd to 3f, holdEnd + 0.13f to 2f, holdEnd + 0.25f to 1f, holdEnd + 0.38f to 0f
+        0f to 0f, 0.14f to 0f, 0.30f to 1f, 0.40f to 2f, 0.52f to 3f,
+        holdEnd to 3f, holdEnd + 0.16f to 2f, holdEnd + 0.30f to 1f, holdEnd + 0.46f to 0f
     )) else 0f
     val density = LocalDensity.current
     fun dpPx(v: Float) = with(density) { v.dp.toPx() }
     val lungeY = if (attacking) keyLerp(attackAge, listOf(
-        0f to 0f, 0.18f to 5f, 0.42f to -34f, holdEnd to -34f, holdEnd + 0.38f to 0f)) else 0f
+        0f to 0f, 0.22f to 6f, 0.52f to -54f, holdEnd to -54f, holdEnd + 0.46f to 0f)) else 0f
     val lungeX = if (attacking) keyLerp(attackAge, listOf(
-        0f to 0f, 0.18f to -4f, 0.42f to 10f, holdEnd to 10f, holdEnd + 0.38f to 0f)) else 0f
+        0f to 0f, 0.22f to -5f, 0.52f to 14f, holdEnd to 14f, holdEnd + 0.46f to 0f)) else 0f
     val atkScale = if (attacking) keyLerp(attackAge, listOf(
-        0f to 1f, 0.18f to 0.97f, 0.42f to 1.05f, holdEnd to 1.05f, holdEnd + 0.38f to 1f)) else 1f
+        0f to 1f, 0.22f to 0.96f, 0.52f to 1.10f, holdEnd to 1.10f, holdEnd + 0.46f to 1f)) else 1f
     val squashY = if (attacking) keyLerp(attackAge, listOf(
-        0f to 1f, 0.18f to 0.93f, 0.42f to 1.02f, holdEnd to 1f, holdEnd + 0.38f to 1f)) else 1f
+        0f to 1f, 0.22f to 0.92f, 0.52f to 1.03f, holdEnd to 1f, holdEnd + 0.46f to 1f)) else 1f
     val lean = if (attacking) keyLerp(attackAge, listOf(
-        0f to 0f, 0.18f to -2.5f, 0.42f to 3f, holdEnd to 2f, holdEnd + 0.38f to 0f)) else 0f
+        0f to 0f, 0.22f to -3f, 0.52f to 4f, holdEnd to 3f, holdEnd + 0.46f to 0f)) else 0f
     val hurtDecay = if (hurtAge in 0f..0.35f) 1f - hurtAge / 0.35f else 0f
-    val idleBob = if (attacking) 0f else sin(timeSec * 6.28f + phase) * 3f
+    val idleBob = if (attacking) 0f else sin(timeSec * 3.14f + phase) * 2f
     Box(Modifier.fillMaxSize()) {
         // 접지 그림자: 돌진으로 몸이 떠오르면 그림자는 옅어지고 작아진다
-        val lift = (-lungeY / 34f).coerceIn(0f, 1f)
+        val lift = (-lungeY / 54f).coerceIn(0f, 1f)
         Box(Modifier.align(Alignment.BottomStart)
             .offset(x = (xDp + lungeX.toInt() + sizeDp / 8).dp)
             .padding(bottom = (bottomDp - 4).dp)
@@ -3248,7 +3304,7 @@ private fun BattleUnit(bitmap: ImageBitmap, seq: List<ImageBitmap>, frontBitmap:
                         alpha = a
                         transformOrigin = TransformOrigin(0.5f, 1f)
                         translationX = dpPx(lungeX) +
-                            if (hurtDecay > 0f) sin(hurtAge * 70f) * dpPx(5f) * hurtDecay else 0f
+                            if (hurtDecay > 0f) sin(hurtAge * 40f) * dpPx(5f) * hurtDecay else 0f
                         translationY = dpPx(lungeY + idleBob) -
                             victoryProgress * kotlin.math.abs(sin(timeSec * 9.42f + phase)) * dpPx(10f)
                         rotationZ = lean + hurtDecay * -3f

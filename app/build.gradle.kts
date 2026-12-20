@@ -12,8 +12,8 @@ android {
         applicationId = "com.wooseok.dokkaebi"
         minSdk = 26
         targetSdk = 36
-        versionCode = 72
-        versionName = "0.72-attack-motion"
+        versionCode = 73
+        versionName = "0.73-trial-join"
     }
 
     buildTypes {
