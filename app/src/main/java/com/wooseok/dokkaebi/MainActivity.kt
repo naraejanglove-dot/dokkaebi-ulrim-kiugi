@@ -289,6 +289,19 @@ private fun StageScreen() {
     var gachaLevels by remember { mutableStateOf(List(8) { prefs.getInt("gacha_$it", 0).coerceIn(0, 10) }) }
     var lastGacha by remember { mutableStateOf("") }
     var gachaGuest by remember { mutableIntStateOf(prefs.getInt("gacha_guest", -1).coerceIn(-1, 7)) }
+    // 파티 편성(기획서: 도연 필수+선택 3명, 전방2/후방2). 시작 동료 3명과
+    // 합류한 스토리 동료 7명 중에서 고른다. 뽑기 동료는 전투 스프라이트가
+    // 아직 없어 편성 후보에서 빼고 패시브+대표 게스트로만 활용한다.
+    val partyNames = listOf("보라", "초록", "하랑", "뭉치", "떡 장수", "처녀귀신", "저승사자", "아기 구미호", "장승 수호자", "단우")
+    val partySkills = listOf("별빛 베기", "바람 노래", "물결 치유", "방패 돌진", "떡메 강타", "한 맺힌 가락", "명부 선고", "여우불", "수호진", "호위의 일격")
+    var partySlots by remember { mutableStateOf(List(3) { prefs.getInt("party_$it", it).coerceIn(0, 9) }) }
+    var partyReplaceSlot by remember { mutableIntStateOf(2) } // 편성 UI에서 교체할 자리
+    val partyJoined = listOf(true, true, true, mungchiJoined, tteokJoined, ghostJoined, reaperJoined, gumihoJoined, jangseungJoined, danwooJoined)
+    val effectiveParty: List<Int> = run {
+        val picked = partySlots.filter { partyJoined[it] }.distinct().toMutableList()
+        for (id in 0..9) { if (picked.size >= 3) break; if (partyJoined[id] && id !in picked) picked.add(id) }
+        picked.take(3)
+    }
     val gachaGradeRank = listOf(0, 0, 1, 1, 2, 4, 3, 4) // 일반<희귀<영웅<전설<UR
     val effectiveGachaGuest = when {
         gachaGuest in 0..7 && gachaLevels[gachaGuest] > 0 -> gachaGuest
@@ -358,7 +371,7 @@ private fun StageScreen() {
     }
 
     // 핵심 수치가 바뀔 때마다 저장한다. 자동 응원 중 팬심이 자주 바뀌므로 apply()로 비동기 기록한다.
-    LaunchedEffect(fans, materials, heroLevel, purpleLevel, mintLevel, pinkLevel, combo, bursts, questDone, soundOn, dungeonClears, danwooJoined, equipTier, skinOwnedMask, skinEquipped, gachaLevels, gachaGuest, introSeen) {
+    LaunchedEffect(fans, materials, heroLevel, purpleLevel, mintLevel, pinkLevel, combo, bursts, questDone, soundOn, dungeonClears, danwooJoined, equipTier, skinOwnedMask, skinEquipped, gachaLevels, gachaGuest, introSeen, partySlots) {
         val editor = prefs.edit()
             .putInt("fans", fans)
             .putInt("materials", materials)
@@ -379,6 +392,7 @@ private fun StageScreen() {
             .putString("quest_date", today)
         gachaLevels.forEachIndexed { index, level -> editor.putInt("gacha_$index", level) }
         editor.putInt("gacha_guest", gachaGuest)
+        partySlots.forEachIndexed { index, id -> editor.putInt("party_$index", id) }
         editor.apply()
     }
 
@@ -906,6 +920,426 @@ private fun StageScreen() {
             // 어느 스킬이 터졌는지 읽히고, 효과는 데미지 팝과 같은 순간에 적용된다.
             val round = (turn - 1) / 4 + 1
             val skill = when {
+                attacker == 1 && round % 4 == 0 -> "${partyNames[effectiveParty[0]]} · ${partySkills[effectiveParty[0]]}! 연타 +40%"
+                attacker == 2 && round % 4 == 1 -> "${partyNames[effectiveParty[1]]} · ${partySkills[effectiveParty[1]]}! 게이지 +12%"
+                attacker == 3 && round % 4 == 2 -> "${partyNames[effectiveParty[2]]} · ${partySkills[effectiveParty[2]]}! 체력 회복"
+                else -> ""
+            }
+            when (attacker) {
+                1 -> if (skill.isNotEmpty()) dmg = dmg * 140 / 100 // 연타 합산으로 표시
+                2 -> if (skill.isNotEmpty()) battleGauge = minOf(100, battleGauge + 12)
+                3 -> if (skill.isNotEmpty()) partyHp = minOf(partyMaxHp, partyHp + partyMaxHp * 2 / 100)
+            }
+            dmg = dmg * equipPercent / 100 * gachaAtkPercent / 100 // 장비·뽑기 동료 데미지 패시브
+            // 명부 선고: 저승사자 합류 후 적 체력 30% 이하 구간은 처형 데미지 +20%.
+            // 스킬 라벨이 비어 있을 때만 이름을 띄워 동료 스킬 표시를 가리지 않는다.
+            val executing = reaperJoined && enemyHp * 10 <= enemyMaxHp(room) * 3
+            if (executing) dmg = dmg * 120 / 100
+            if (executing && skill.isEmpty()) {
+                skillLabel = "저승사자 · 명부 선고! 처형 +20%"
+                skillTime = timeSec
+            }
+            // 여우불 연사: 구미호 합류 후 자동전투 6턴마다 여우불이 겹쳐 +15%.
+            // 명부 선고와 같은 턴이면 데미지는 겹치되 라벨은 처형 쪽을 우선한다.
+            val foxfire = gumihoJoined && turn % 6 == 0
+            if (foxfire) dmg = dmg * 115 / 100
+            if (foxfire && skill.isEmpty() && !executing) {
+                skillLabel = "아기 구미호 · 여우불 연사! +15%"
+                skillTime = timeSec
+            }
+            // 호위의 일격: 단우 합류 후 보스방(7방) 자동전투 데미지 +15%.
+            // 명부 선고·여우불과 겹치면 데미지는 겹치고 라벨은 그쪽을 우선한다.
+            val guardStrike = danwooJoined && room >= 7
+            if (guardStrike) dmg = dmg * 115 / 100
+            if (guardStrike && skill.isEmpty() && !executing && !foxfire) {
+                skillLabel = "단우 · 호위의 일격! 보스 +15%"
+                skillTime = timeSec
+            }
+            if (skill.isNotEmpty()) {
+                skillLabel = skill
+                skillTime = timeSec
+                Sfx.orb() // 타격음과 겹쳐 스킬 발동이 귀로도 구분되게
+            }
+            lastDamage = dmg
+            lastCrit = crit
+            hitTime = timeSec
+            Sfx.hit(crit) // 타격음은 팝·피격 반응과 같은 순간에 나야 타격감이 붙는다
+            enemyHp -= dmg
+            battleGauge = minOf(100, battleGauge + 9)
+            // 적 반격: 4턴마다(3.6초) 아군 전체를 때린다. 방이 깊을수록 세진다(1방 65 ~ 보스 185).
+            // 예전 40+방*18은 버프 없이도 자동전투만으로 클리어돼 공연 버프 전제가 깨져 있었다.
+            // 처치한 턴에는 반격하지 않는다. 보스 음파(게이지 감소)와는 별개다.
+            if (enemyHp > 0 && turn % 4 == 2) {
+                var enemyDmg = (45 + room * 20) * (100 + dungeonClears * 20) / 100 // 단계마다 반격 +20%
+                if (mungchiJoined) enemyDmg = enemyDmg * 85 / 100 // 뭉치 방패: 반격 피해 -15%
+                enemyDmg = enemyDmg * gachaCounterPercent / 100 // 달빛 도깨비 패시브
+                lastEnemyDamage = enemyDmg
+                enemyHitTime = timeSec
+                partyHp = maxOf(0, partyHp - enemyDmg)
+                Sfx.hit(false)
+            }
+        }
+    }
+    // 전멸 처리: 얻은 재료·팬심은 그대로 두고 시장으로 돌아간다(몰수 없음).
+    // 다시 출발하면 체력·방이 초기화되므로, 강화하고 재도전하는 고리가 된다.
+    LaunchedEffect(partyHp, inBattle) {
+        if (inBattle && partyHp <= 0 && !victory && !defeated) {
+            defeated = true
+            notice = "전멸했어... 시장에서 강화하고 다시 도전해봐"
+            delay(1800)
+            inBattle = false
+            tab = "시장"
+            room = 1
+            enemyHp = enemyMaxHp(1)
+            partyHp = partyMaxHp
+            defeated = false
+            bossSonic = false
+        }
+    }
+    // 적 처치 처리: 자동전투·구슬·울림 폭발 어느 쪽으로 잡아도 같은 경로로 보상/승리 포즈/다음 방.
+    // 예전에는 자동전투 틱 안에서만 검사해서 구슬로 잡으면 최대 0.9초 늦고 한 대를 더 맞혔다.
+    LaunchedEffect(enemyHp, inBattle) {
+        if (inBattle && enemyHp <= 0 && !victory) {
+          // 전환 도중 enemyHp를 다음 방 값으로 바꾸면 이 효과의 키가 바뀌어
+          // 자기 자신이 취소되고 roomFade=1(검은 화면)에 멈춘다(실기기 영상에서 확인).
+          // 승리 연출~다음 방 페이드아웃까지는 취소 불가로 끝까지 돌린다.
+          withContext(NonCancellable) {
+            materials += room + dungeonClears + tteokMaterialBonus // 단계 보상 + 떡 장수 꿀떡 보급(+1)
+            fans += 30 + dungeonClears * 10 + gachaDungeonFanBonus
+            partyHp = minOf(partyMaxHp, partyHp + partyMaxHp * roomHealPercent / 100) // 방 클리어 회복 30%(장승 합류 후 40%)
+            if (ghostJoined) gauge = minOf(100, gauge + 10) // 한 맺힌 가락: 방 클리어 게이지 +10%
+            // 전투 중엔 대각 3/4, 승리 순간에만 정면 승리 포즈로 얼굴을 보여준다 (적 제외)
+            victory = true
+            Sfx.victory()
+            // 중앙으로 모이지 않는다. 있던 자리에서 정면 포즈로 0.35초 크로스페이드만 한다.
+            for (i in 1..12) { delay(30); victoryProgress = i / 12f }
+            delay(1600)
+            // 다음 방은 화면 페이드로 넘겨 적·대형이 툭 바뀌지 않게 한다.
+            for (i in 1..10) { delay(30); roomFade = i / 10f }
+            victory = false
+            victoryProgress = 0f
+            if (room >= 7) {
+                inBattle = false
+                dungeonClears += 1 // 다음 단계 개방. 승리 포즈가 끝난 뒤라 보상 표시는 옛 단계 기준 그대로다
+                if (dungeonClears == 1) showMungchiJoin = true // 공지 한 줄로 지나가지 않게 합류 연출을 띄운다
+                if (dungeonClears == 2) showTteokJoin = true // 떡 장수 합류 연출도 전환 순간에만
+                if (dungeonClears == 3) showGhostJoin = true // 처녀귀신 합류 연출도 전환 순간에만
+                if (dungeonClears == 4) showReaperJoin = true // 저승사자 합류 연출도 전환 순간에만
+                if (dungeonClears == 5) showGumihoJoin = true // 구미호 합류 연출도 전환 순간에만
+                if (dungeonClears == 6) {
+                    showEnding = true // 도깨비왕전 승리=금지령 해제 엔딩
+                    showJangseungJoin = true // 엔딩을 닫으면 장승 합류 연출이 이어진다(엔딩이 위에 그려짐)
+                }
+                notice = if (dungeonClears == 6)
+                    "도깨비왕에게 인정받았어! 음악·춤 금지령이 풀렸어"
+                else if (dungeonClears == 1)
+                    "궁궐 외곽 1단계 클리어! 소꿉친구 뭉치가 합류했어 (뭉치 방패: 반격 -15%)"
+                else if (dungeonClears == 2)
+                    "궁궐 회랑 2단계 클리어! 떡 장수 도깨비가 합류했어 (꿀떡 보급: 방마다 재료 +1)"
+                else if (dungeonClears == 3)
+                    "궁궐 정원 3단계 클리어! 수줍은 처녀귀신이 합류했어 (한 맺힌 가락: 방 클리어 게이지 +10%)"
+                else if (dungeonClears == 4)
+                    "궁궐 지하 4단계 클리어! 갓 쓴 저승사자가 합류했어 (명부 선고: 체력 30% 이하 적 처형 +20%)"
+                else if (dungeonClears == 5)
+                    "왕의 전각 5단계 클리어! 아기 구미호가 합류했어 (여우불 연사: 6턴마다 자동전투 +15%)"
+                else
+                    "${dungeonStageIdentity(dungeonClears).first} ${dungeonClears}단계 클리어! 다음은 ${dungeonStageIdentity(dungeonClears + 1).first} ${dungeonClears + 1}단계, 시장에서 강화하고 도전해봐"
+                room = 1
+            } else {
+                room += 1
+                notice = "${room - 1}방 클리어! ${room}방 ${enemyIdentity(room).first} 등장"
+            }
+            enemyHp = enemyMaxHp(room)
+            for (i in 9 downTo 0) { delay(30); roomFade = i / 10f }
+            roomFade = 0f
+          }
+        }
+    }
+
+    // 잔상 바 애니메이션: HP가 늘면(다음 방) 즉시 맞추고, 줄면 0.45초에 걸쳐 따라간다.
+    // 새 타격이 오면 이 효과가 재시작돼 현재 잔상 위치에서 다시 이어진다.
+    LaunchedEffect(enemyHp) {
+        val target = maxOf(enemyHp, 0).toFloat()
+        if (target >= ghostHp) {
+            ghostHp = target
+        } else {
+            val start = ghostHp
+            for (i in 1..15) {
+                delay(30)
+                ghostHp = start + (target - start) * i / 15f
+            }
+        }
+    }
+
+    // 던전 출발: 시장 출발 버튼과 단우 합류 연출의 출발 버튼이 같은 규칙을 쓴다.
+    // 새 런은 1방·풀체력·게이지 20%부터고, 지난 타격 표시를 지운다.
+    fun startDungeon() {
+        room = 1
+        enemyHp = enemyMaxHp(1)
+        partyHp = partyMaxHp
+        battleGauge = 20
+        lastDamage = 0
+        skillLabel = ""
+        skillTime = -10f
+        lastEnemyDamage = 0
+        skillReadyAt = List(4) { 0f }
+        attacker = -1
+        bossSonic = false
+        roomFade = 0f
+        victory = false
+        victoryProgress = 0f
+        defeated = false
+        inBattle = true
+    }
+
+    fun cheer() {
+        combo += 1
+        fans += 3 + gachaFanBonus
+        gauge = minOf(100, gauge + 4)
+        notice = "♥ 응원 팡팡! 팬심 +${3 + gachaFanBonus}"
+    }
+
+    // 도연 강화는 시장·키우기 두 곳에서 같은 규칙으로 쓴다. 한쪽만 고쳐 규칙이 갈라지지 않게 함수 하나로 둔다.
+    fun upgradeHero() {
+        if (materials >= upgradeCost) {
+            materials -= upgradeCost
+            val beforeStage = evolutionOf(heroLevel)
+            heroLevel += 1
+            val afterStage = evolutionOf(heroLevel)
+            notice = if (afterStage > beforeStage)
+                "✨ 도연 진화! ${afterStage}단계 ${listOf("아기 도깨비", "연습생", "무대 주인공", "요괴 아이돌", "전설의 도깨비")[afterStage - 1]} · 울림 폭발 +${(afterStage - 1) * 15}%"
+            else
+                "도연 Lv.$heroLevel! 공격력 ${atkPercent + 10}%가 됐어"
+        } else {
+            notice = "재료가 ${upgradeCost - materials}개 부족해. 던전 방을 깨면 방 번호만큼 받아"
+        }
+    }
+
+    // 장비 강화는 시장에서만 한다(도깨비 시장이 출발 버튼만이 아니게). 상한 10단계.
+    fun upgradeEquipment() {
+        if (equipTier >= 10) {
+            notice = "$equipName +10, 더는 강화할 수 없어 (최대 단계)"
+        } else if (materials >= equipCost) {
+            materials -= equipCost
+            equipTier += 1
+            // equipName은 이번 컴포지션 값이라 단계가 바뀐 이름은 직접 구한다.
+            notice = "⚒ ${equipNameOf(equipTier)} +$equipTier! 전원 데미지 +${equipTier * 5}% · 최대 체력 +${equipTier * 30}"
+        } else {
+            notice = "재료가 ${equipCost - materials}개 부족해. 던전 방을 깨면 방 번호만큼 받아"
+        }
+    }
+
+    // 팬심 소비처: 동료 강화. 무대에서 모은 팬심이 던전 데미지로 돌아오는 고리다.
+    // 비용은 500부터 레벨마다 +250. 팬심 획득(응원 +3, 자동 +2/0.65초, 퀘스트 +500)에 맞춘 값이다.
+    fun companionCost(level: Int, startLevel: Int) = 500 + (level - startLevel) * 250
+    fun upgradeCompanion(name: String) {
+        val level = when (name) { "보라" -> purpleLevel; "초록" -> mintLevel; else -> pinkLevel }
+        val start = when (name) { "보라" -> 13; "초록" -> 12; else -> 14 }
+        val cost = companionCost(level, start)
+        if (fans >= cost) {
+            fans -= cost
+            when (name) { "보라" -> purpleLevel += 1; "초록" -> mintLevel += 1; else -> pinkLevel += 1 }
+            notice = "$name Lv.${level + 1}! 팬심 -$cost, 전투 데미지 +10%"
+        } else {
+            notice = "팬심이 ${cost - fans} 부족해. 무대에서 응원해 모아봐"
+        }
+    }
+
+    // 스킨 구매·장착: 보유하면 장착만, 없으면 팬심을 내고 사서 바로 장착한다.
+    fun buyOrEquipSkin(index: Int) {
+        val owned = skinOwnedMask and (1 shl index) != 0
+        when {
+            skinEquipped == index -> notice = "${skinNames[index]} 스킨 장착 중이야"
+            owned -> { skinEquipped = index; notice = "${skinNames[index]} 스킨으로 갈아입었어 (외형만 바뀌어)" }
+            fans >= skinCosts[index] -> {
+                fans -= skinCosts[index]
+                skinOwnedMask = skinOwnedMask or (1 shl index)
+                skinEquipped = index
+                notice = "${skinNames[index]} 스킨 구매·장착! 팬심 -${skinCosts[index]}"
+            }
+            else -> notice = "팬심이 ${skinCosts[index] - fans} 부족해. 무대에서 응원해 모아봐"
+        }
+    }
+
+    // 뽑기 1회 팬심 800. 확률은 화면 표기와 같은 값으로 굴린다(표기=실제).
+    // UR 2%(인간·도깨비 각 1%) · 전설 5% · 영웅 10% · 희귀 28% · 일반 55%, 등급 안에서는 균등.
+    fun drawGacha() {
+        if (fans < 800) {
+            notice = "팬심이 ${800 - fans} 부족해. 무대에서 응원해 모아봐"
+            return
+        }
+        fans -= 800
+        val roll = Random.nextInt(10000)
+        val index = when {
+            roll < 200 -> if (roll < 100) 5 else 7
+            roll < 700 -> 6
+            roll < 1700 -> 4
+            roll < 4500 -> if (roll % 2 == 0) 2 else 3
+            else -> if (roll % 2 == 0) 0 else 1
+        }
+        val level = gachaLevels[index]
+        if (level >= 10) {
+            fans += 400
+            lastGacha = "${gachaGrades[index]} ${gachaNames[index]} 중복 (Lv.10 최대) · 팬심 400 환급"
+        } else {
+            gachaLevels = gachaLevels.mapIndexed { i, v -> if (i == index) v + 1 else v }
+            lastGacha = if (level == 0) "✨ ${gachaGrades[index]} ${gachaNames[index]} 합류! ${gachaEffect(index, 1)}"
+                else "${gachaGrades[index]} ${gachaNames[index]} Lv.${level + 1}! ${gachaEffect(index, level + 1)}"
+        }
+        notice = lastGacha
+        Sfx.orb()
+    }
+
+    var bottomPanelHeightDp by remember { mutableFloatStateOf(0f) }
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xFF160B33))) {
+        // 하단 패널 높이는 기기·글자 크기에 따라 달라진다. 패널 실측 높이를 재서
+        // 무대 캐릭터를 패널 위로 올려, 패널 뒤에 가려 뿔만 보이는 일을 막는다.
+        val density = LocalDensity.current
+        val stageLift = (bottomPanelHeightDp - 232f).coerceIn(0f, maxHeight.value * 0.34f).toInt()
+        Image(
+            bitmap = stageBg,
+            contentDescription = null,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop
+        )
+        // 무대 탭 영역 (하단 UI보다 먼저 그려져 버튼이 우선함).
+        // 공연 탭에서만 켠다. 패널·전투 화면은 클릭을 소비하지 않는 Box라,
+        // 그냥 두면 시장/도감/전투 빈 곳을 탭해도 뒤의 무대 응원이 새어
+        // 전투 중에 팬심·콤보가 오르는 구멍이 된다.
+        Box(Modifier.fillMaxSize().clickable(enabled = tab == "공연" && !inBattle) { cheer() })
+
+        // 동료 3명 대형: 하랑 왼쪽, 보라 오른쪽 뒤, 초록 오른쪽 앞(작게).
+        // 예전 대형(보라·초록 왼쪽 겹침, 전원 178dp)은 초록이 주인공 뒤에 가려 얼굴이 안 보였다.
+        // 합성 미리보기로 네 명 얼굴이 다 보이는지 확인한 배치다.
+        // 뭉치는 합류 후 왼쪽 뒷줄 백댄서로 선다. 하랑보다 뒤·위라 얼굴이 가리지 않고,
+        // 박자를 3프레임 늦춰(phase 0.51) 서툴게 따라 추는 느낌을 준다. 방패는 무대에 없다.
+        // 처녀귀신은 합류 후 왼쪽 뒷줄 끝에서 수줍게 흔들며 발라드를 맡는다.
+        // 하랑보다 뒤·위, 뭉치보다 왼쪽이라 얼굴이 가리지 않고, 박자는 5프레임
+        // 늦춰(phase 0.85) 뭉치(0.51)·떡 장수(0.68)와도 어긋나는 군무가 된다.
+        // 합성 미리보기로 얼굴 확인한 배치다(중앙 뒷줄은 주인공에 가려 탈락).
+        // 장승 수호자는 합류 후 무대 중앙 뒷줄에서 가장 크게 서서 무대를 지킨다.
+        // 전원보다 뒤·위라 얼굴이 가리지 않고, 박자는 8프레임 늦춰(phase 1.36)
+        // 군무가 어긋난다. 합성 미리보기로 후보 3개를 비교해 고른 배치다
+        // (왼쪽 끝 후보는 처녀귀신에 가리고 잘려 탈락).
+        // 무대도 편성 파티 4명만 표시한다(기획서: 무대 전원 표시 금지).
+        // 합류했지만 편성에서 빠진 동료는 도감·패시브로 활용되고, 편성하면
+        // 그 동료의 춤 프레임이 무대에 선다. 자리: 슬롯0 왼쪽 앞, 슬롯1 오른쪽 뒤, 슬롯2 오른쪽 앞.
+        val stageDanceFrames = listOf(purpleFrames, mintFrames, pinkFrames, mungchiDanceFrames,
+            tteokDanceFrames, ghostDanceFrames, reaperDanceFrames, gumihoDanceFrames,
+            jangseungDanceFrames, danwooDanceFrames)
+        effectiveParty.forEachIndexed { slot, id ->
+            val frames = stageDanceFrames[id]
+            if (frames.isNotEmpty()) {
+                when (slot) {
+                    0 -> Companion(frames, Alignment.BottomStart, -4, 252 + stageLift, 154, timeSec, 0f)
+                    1 -> Companion(frames, Alignment.BottomEnd, -6, 290 + stageLift, 154, timeSec, 0.17f)
+                    else -> Companion(frames, Alignment.BottomEnd, -2, 236 + stageLift, 136, timeSec, 0.34f)
+                }
+            }
+        }
+
+        // 진화 오라: 단계가 오를수록 크고 진해지는 울림 빛무리. 외형 에셋이
+        // 단계별로 갈리기 전에도 무대에서 진화가 눈에 보이게 한다(합성 미리보기로 확인).
+        val auraSize = 170 + evolutionStage * 24
+        Box(
+            Modifier.align(Alignment.BottomCenter)
+                .padding(bottom = (388 + stageLift - auraSize / 2).dp)
+                .size(auraSize.dp)
+                .graphicsLayer {
+                    val pulse = 1f + 0.03f * sin(timeSec * 3.1416f)
+                    scaleX = pulse; scaleY = pulse
+                }
+                .clip(RoundedCornerShape(50))
+                .background(skinColor.copy(alpha = 0.09f + evolutionStage * 0.03f))
+                .border(3.dp, skinColor.copy(alpha = 0.35f + evolutionStage * 0.09f), RoundedCornerShape(50))
+        )
+        // 주인공 접지 그림자: 점프가 높을수록 작고 옅어져 발이 바닥에서 떨어진 게 읽힌다
+        Box(
+            Modifier.align(Alignment.BottomCenter)
+                .padding(bottom = (232 + stageLift).dp)
+                .width(112.dp).height(14.dp)
+                .graphicsLayer {
+                    scaleX = 1f - heroHop * 0.28f
+                    alpha = 1f - heroHop * 0.45f
+                }
+                .clip(RoundedCornerShape(50))
+                .background(Color.Black.copy(alpha = 0.38f))
+        )
+        // 주인공 영상 프레임 애니메이션 (앞줄 중앙). 24프레임 모두 같은 460x620 캔버스·
+        // 원본 좌표라 발 baseline과 점프 높이가 프레임마다 흔들리지 않는다.
+        // 캔버스 안에 여백이 있어 상자는 300x320dp로 키워 실제 몸 크기를 맞춘다.
+        // 크로스페이드는 이전 프레임을 불투명하게 깔고 새 프레임만 페이드인한다.
+        // 둘 다 반투명으로 겹치면(1-fade / fade) 중간 지점에서 합성 불투명도가
+        // 75%로 떨어져 프레임 경계마다 몸이 옅어졌다 진해지는 깜빡임이 생긴다.
+        if (frameFade < 1f) {
+            Image(
+                bitmap = heroFrames[prevFrame],
+                contentDescription = null,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = (238 + stageLift).dp)
+                    .height(244.dp).width(220.dp),
+                contentScale = ContentScale.Fit
+            )
+        }
+        Image(
+            bitmap = heroFrames[frame],
+            contentDescription = "도연 춤",
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = (238 + stageLift).dp)
+                .height(244.dp)
+                .width(220.dp)
+                .graphicsLayer {
+                    alpha = frameFade
+                },
+            contentScale = ContentScale.Fit
+        )
+
+        if (burst) { delay(1400); burst = false }
+    }
+
+    // 던전 자동 전투: 동료가 번갈아 달려들어 때리고, 공연 퀘스트 버프가 있으면 +20%
+    // battleReady가 켜진 뒤에만 시작한다. 준비 중에는 첫 타격 카운트다운도 돌지 않는다.
+    LaunchedEffect(inBattle, battleReady) {
+        if (!inBattle || !battleReady) return@LaunchedEffect
+        var turn = 0
+        while (inBattle) {
+            delay(900)
+            if (victory || defeated) continue // 승리 포즈·전멸 연출 동안 전투 정지
+            turn += 1
+            // 보스(7방)만 음파 울림 공격: 울림 게이지를 깎아 개입 타이밍을 흔든다
+            if (room >= 7 && turn % 3 == 0) {
+                bossSonic = true
+                bossSonicTime = timeSec
+                Sfx.boss()
+                battleGauge = maxOf(0, battleGauge - 25)
+                notice = "보스 음파 울림! 울림 게이지 -25%"
+                delay(900)
+                bossSonic = false
+                continue
+            }
+            if (enemyHp <= 0) continue // 승리 처리는 아래 LaunchedEffect가 맡는다
+            attacker = turn % 4
+            // 치명타를 공격자 주기와 같은 4로 잡으면 주인공 턴에만 치명타가 뜬다(동료는 영원히 없음).
+            // 5턴 주기로 어긋나게 둬 네 명 모두 돌아가며 치명타를 낸다.
+            val crit = turn % 5 == 3
+            var dmg = 180 + (turn * 37) % 160
+            if (crit) dmg *= 3
+            if (questDone) dmg = dmg * 120 / 100
+            dmg = dmg * atkPercent / 100
+            // 동료가 때리는 턴에는 그 동료 레벨만큼 더 세진다 (시작 레벨 대비 +10%/레벨, 도연 강화와 같은 폭).
+            // 주인공 턴(attacker 0)은 위 atkPercent가 이미 반영하므로 겹치지 않는다.
+            dmg = when (attacker) {
+                1 -> dmg * (100 + (purpleLevel - 13) * 10) / 100
+                2 -> dmg * (100 + (mintLevel - 12) * 10) / 100
+                3 -> dmg * (100 + (pinkLevel - 14) * 10) / 100
+                else -> dmg
+            }
+            // 동료 스킬: 도감 표기(별빛 스텝·공명 튜닝·하트 응원)가 이름만 있고
+            // 전투에서 발동하지 않던 것을 실제 효과로 연결한다. 라운드마다 한 명씩
+            // 어긋나게 발동해(초록 1·5라운드, 하랑 2·6라운드, 보라 4·8라운드)
+            // 어느 스킬이 터졌는지 읽히고, 효과는 데미지 팝과 같은 순간에 적용된다.
+            val round = (turn - 1) / 4 + 1
+            val skill = when {
                 attacker == 1 && round % 4 == 0 -> "보라 · 별빛 스텝! 연타 +40%"
                 attacker == 2 && round % 4 == 1 -> "초록 · 공명 튜닝! 게이지 +12%"
                 attacker == 3 && round % 4 == 2 -> "하랑 · 하트 응원! 체력 회복"
@@ -1207,35 +1641,21 @@ private fun StageScreen() {
         // 전원보다 뒤·위라 얼굴이 가리지 않고, 박자는 8프레임 늦춰(phase 1.36)
         // 군무가 어긋난다. 합성 미리보기로 후보 3개를 비교해 고른 배치다
         // (왼쪽 끝 후보는 처녀귀신에 가리고 잘려 탈락).
-        if (jangseungJoined && jangseungDanceFrames.isNotEmpty()) {
-            Companion(jangseungDanceFrames, Alignment.BottomStart, 118, 402 + stageLift, 152, timeSec, 1.36f)
-        }
-        if (ghostJoined && ghostDanceFrames.isNotEmpty()) {
-            Companion(ghostDanceFrames, Alignment.BottomStart, 0, 348 + stageLift, 138, timeSec, 0.85f)
-        }
-        if (mungchiJoined && mungchiDanceFrames.isNotEmpty()) {
-            Companion(mungchiDanceFrames, Alignment.BottomStart, 54, 318 + stageLift, 118, timeSec, 0.51f)
-        }
-        // 떡 장수는 합류 후 오른쪽 뒷줄에서 떡 쟁반을 들고 흔들며 춤춘다.
-        // 보라보다 뒤·위라 얼굴이 가리지 않고, 박자는 4프레임 늦춰(phase 0.68)
-        // 뭉치(0.51)와도 어긋나는 군무가 된다. 합성 미리보기로 얼굴 확인한 배치다.
-        // 저승사자는 합류 후 오른쪽 뒷줄 끝에서 무표정 로봇춤을 춘다. 떡 장수·보라보다
-        // 뒤·위라 얼굴이 가리지 않고, 박자는 6프레임 늦춰(phase 1.02) 군무가 어긋난다.
-        // 합성 미리보기로 얼굴 확인한 배치다(아래 후보는 떡 장수에 가려 탈락).
-        if (reaperJoined && reaperDanceFrames.isNotEmpty()) {
-            Companion(reaperDanceFrames, Alignment.BottomEnd, 6, 372 + stageLift, 140, timeSec, 1.02f)
-        }
-        if (tteokJoined && tteokDanceFrames.isNotEmpty()) {
-            Companion(tteokDanceFrames, Alignment.BottomEnd, -52, 336 + stageLift, 116, timeSec, 0.68f)
-        }
-        Companion(pinkFrames, Alignment.BottomStart, -4, 252 + stageLift, 146, timeSec, 0.34f)
-        Companion(purpleFrames, Alignment.BottomEnd, -6, 286 + stageLift, 146, timeSec, 0f)
-        Companion(mintFrames, Alignment.BottomEnd, -2, 238 + stageLift, 124, timeSec, 0.17f)
-        // 아기 구미호는 합류 후 앞줄 왼쪽, 하랑과 주인공 사이 마스코트 자리에서 발춤을 춘다.
-        // 작게 세워 하랑·주인공 얼굴을 가리지 않고, 박자는 7프레임 늦춰(phase 1.19)
-        // 군무가 어긋난다. 합성 미리보기로 후보 3개를 비교해 고른 배치다.
-        if (gumihoJoined && gumihoDanceFrames.isNotEmpty()) {
-            Companion(gumihoDanceFrames, Alignment.BottomStart, 80, 240 + stageLift, 124, timeSec, 1.19f)
+        // 무대도 편성 파티 4명만 표시한다(기획서: 무대 전원 표시 금지).
+        // 합류했지만 편성에서 빠진 동료는 도감·패시브로 활용되고, 편성하면
+        // 그 동료의 춤 프레임이 무대에 선다. 자리: 슬롯0 왼쪽 앞, 슬롯1 오른쪽 뒤, 슬롯2 오른쪽 앞.
+        val stageDanceFrames = listOf(purpleFrames, mintFrames, pinkFrames, mungchiDanceFrames,
+            tteokDanceFrames, ghostDanceFrames, reaperDanceFrames, gumihoDanceFrames,
+            jangseungDanceFrames, danwooDanceFrames)
+        effectiveParty.forEachIndexed { slot, id ->
+            val frames = stageDanceFrames[id]
+            if (frames.isNotEmpty()) {
+                when (slot) {
+                    0 -> Companion(frames, Alignment.BottomStart, -4, 252 + stageLift, 154, timeSec, 0f)
+                    1 -> Companion(frames, Alignment.BottomEnd, -6, 290 + stageLift, 154, timeSec, 0.17f)
+                    else -> Companion(frames, Alignment.BottomEnd, -2, 236 + stageLift, 136, timeSec, 0.34f)
+                }
+            }
         }
 
         // 진화 오라: 단계가 오를수록 크고 진해지는 울림 빛무리. 외형 에셋이
@@ -1276,7 +1696,7 @@ private fun StageScreen() {
                 bitmap = heroFrames[prevFrame],
                 contentDescription = null,
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = (238 + stageLift).dp)
-                    .height(262.dp).width(236.dp),
+                    .height(244.dp).width(220.dp),
                 contentScale = ContentScale.Fit
             )
         }
@@ -1286,8 +1706,8 @@ private fun StageScreen() {
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = (238 + stageLift).dp)
-                .height(262.dp)
-                .width(236.dp)
+                .height(244.dp)
+                .width(220.dp)
                 .graphicsLayer {
                     alpha = frameFade
                 },
@@ -1474,7 +1894,7 @@ private fun StageScreen() {
                         },
                     color = Color(0xFFE6DEFF), fontSize = 14.sp, textAlign = TextAlign.Center
                 )
-                Text("앱을 닫아도 팬심·재료·레벨은 저장돼 · v0.69",
+                Text("앱을 닫아도 팬심·재료·레벨은 저장돼 · v0.70",
                     color = Color(0xFFBEB4DC), fontSize = 12.sp)
                 Text("📖 오프닝 다시 보기", color = Color(0xFF9BE8C8), fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
@@ -1501,7 +1921,38 @@ private fun StageScreen() {
                         "팬심 ♥$fans 보유 · 동료 강화 = 데미지 +10%",
                     color = Color(0xFFE6DEFF), fontSize = 14.sp, textAlign = TextAlign.Center
                 )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(12.dp))
+                Text("파티 편성 · 도연 + ${effectiveParty.joinToString(" · ") { partyNames[it] }}",
+                    color = Color(0xFFFF9EC7), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text("편성된 동료를 눌러 교체할 자리를 고른 뒤, 합류한 다른 동료를 눌러. 무대와 전투에 편성한 3명만 서고 빠진 동료 패시브는 그대로 적용돼.",
+                    color = Color(0xFFBEB4DC), fontSize = 12.sp, textAlign = TextAlign.Center)
+                Spacer(Modifier.height(6.dp))
+                (0..9).chunked(5).forEach { rowIds ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        rowIds.forEach { id ->
+                            val joined = partyJoined[id]
+                            val inParty = id in effectiveParty
+                            Text(if (joined) partyNames[id] else "???",
+                                color = if (inParty) Color(0xFF1E0A28) else Color.White,
+                                fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
+                                    .background(when { inParty -> Color(0xFFFFD25A); joined -> Color(0xFF37235F); else -> Color(0xFF241447) })
+                                    .clickable(enabled = joined) {
+                                        if (inParty) {
+                                            partyReplaceSlot = effectiveParty.indexOf(id)
+                                            notice = "${partyNames[id]} 자리 교체 중 · 바꿀 동료를 눌러줘"
+                                        } else {
+                                            partySlots = effectiveParty.mapIndexed { i, old -> if (i == partyReplaceSlot) id else old }
+                                            notice = "${partyNames[id]} 편성! 무대·전투에 서게 돼"
+                                        }
+                                    }
+                                    .padding(vertical = 8.dp))
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                }
+                Spacer(Modifier.height(4.dp))
                 Text("도연 진화 외형 · 현재 ${evolutionStage}단계",
                     color = Color(0xFFFF9EC7), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(6.dp))
@@ -2108,17 +2559,18 @@ private fun StageScreen() {
             // 대표 스킬 4개: 기존 구슬 5종(1.2초 공용 쿨다운) 자리를 캐릭터별
             // 대표 스킬로 바꿨다. 각자 쿨다운과 실제 효과가 있고, 자동전투
             // 스킬(별빛 스텝 등)과 별개로 직접 눌러 개입한다.
-            val skillDefs = listOf(
-                Triple("도연", "울림 파동", Color(0xFFFFB450)),
-                Triple("보라", "별빛 베기", Color(0xFFB79CFF)),
-                Triple("초록", "바람 노래", Color(0xFF6CE8A8)),
-                Triple("하랑", "물결 치유", Color(0xFFFF9EC7))
-            )
+            val skillColors = listOf(Color(0xFFB79CFF), Color(0xFF6CE8A8), Color(0xFFFF9EC7), Color(0xFFFFB450),
+                Color(0xFFFFD25A), Color(0xFFC8BEFF), Color(0xFF8A9CFF), Color(0xFFFF9E5A), Color(0xFF6CE8A8), Color(0xFF5AC8FF))
+            val skillDefs = listOf(Triple("도연", "울림 파동", Color(0xFFFFB450))) +
+                effectiveParty.map { Triple(partyNames[it], partySkills[it], skillColors[it]) }
             val skillCooldowns = listOf(6f, 9f, 10f, 12f)
             fun castSkill(index: Int) {
                 if (victory || defeated || enemyHp <= 0) return
                 if (timeSec < skillReadyAt[index]) return
-                if (index == 3 && partyHp >= partyMaxHp) {
+                val memberId = if (index == 0) -1 else effectiveParty[index - 1]
+                val isHeal = memberId == 2 || memberId == 8
+                val isGauge = memberId == 1 || memberId == 5
+                if (isHeal && partyHp >= partyMaxHp) {
                     notice = "아군 체력이 가득해"
                     return
                 }
@@ -2130,33 +2582,31 @@ private fun StageScreen() {
                 Sfx.orb()
                 skillLabel = "${skillDefs[index].first} · ${skillDefs[index].second}!"
                 skillTime = timeSec
-                when (index) {
-                    0 -> {
+                when {
+                    index == 0 -> {
                         val dmg = (if (questDone) 360 else 300) * atkPercent / 100 *
                             equipPercent / 100 * gachaAtkPercent / 100
                         lastDamage = dmg; hitTime = timeSec; enemyHp -= dmg
                         battleGauge = minOf(100, battleGauge + 6)
                         notice = "도연 울림 파동! $dmg"
                     }
-                    1 -> {
-                        val dmg = 520 * atkPercent / 100 * (100 + (purpleLevel - 13) * 10) / 100 *
-                            equipPercent / 100 * gachaAtkPercent / 100
-                        lastDamage = dmg; hitTime = timeSec; enemyHp -= dmg
-                        battleGauge = minOf(100, battleGauge + 8)
-                        notice = "보라 별빛 베기! $dmg"
-                    }
-                    2 -> {
-                        val dmg = 240 * atkPercent / 100 * (100 + (mintLevel - 12) * 10) / 100 *
-                            equipPercent / 100 * gachaAtkPercent / 100
+                    isGauge -> {
+                        val dmg = 240 * atkPercent / 100 * gachaAtkPercent / 100
                         lastDamage = dmg; hitTime = timeSec; enemyHp -= dmg
                         battleGauge = minOf(100, battleGauge + 25)
-                        notice = "초록 바람 노래! $dmg · 울림 게이지 +25%"
+                        notice = "${skillDefs[index].first} ${skillDefs[index].second}! $dmg · 울림 게이지 +25%"
                     }
-                    else -> {
+                    isHeal -> {
                         val heal = partyMaxHp * 8 / 100
                         partyHp = minOf(partyMaxHp, partyHp + heal)
                         battleGauge = minOf(100, battleGauge + 6)
-                        notice = "하랑 물결 치유! 아군 체력 +$heal"
+                        notice = "${skillDefs[index].first} ${skillDefs[index].second}! 아군 체력 +$heal"
+                    }
+                    else -> {
+                        val dmg = 520 * atkPercent / 100 * equipPercent / 100 * gachaAtkPercent / 100
+                        lastDamage = dmg; hitTime = timeSec; enemyHp -= dmg
+                        battleGauge = minOf(100, battleGauge + 8)
+                        notice = "${skillDefs[index].first} ${skillDefs[index].second}! $dmg"
                     }
                 }
             }
@@ -2211,23 +2661,29 @@ private fun StageScreen() {
                 // 세로 배치(battle_4party_portrait_v1 기준): 적은 위, 파티는 아래.
                 // 후방(초록·하랑)은 위쪽 좌우, 전방(보라·도연)은 아래쪽 좌우.
                 // 크기는 너비 비율, 높이는 높이 비율로 잡아 기기 비율이 달라도 유지된다.
-                BattleUnit(mintBattle, mintAtk, mintBattle, victoryProgress,
-                    xAt(0.04f), yAt(0.31f), xAt(0.34f), attacker == 2, timeSec, 2.1f, hitAge, timeSec - enemyHitTime)
-                BattleUnit(pinkBattle, pinkAtk, pinkBattle, victoryProgress,
-                    xAt(0.60f), yAt(0.31f), xAt(0.34f), attacker == 3, timeSec, 4.2f, hitAge, timeSec - enemyHitTime)
-                BattleUnit(purpleBattle, purpleAtk, purpleBattle, victoryProgress,
-                    xAt(0.08f), yAt(0.185f), xAt(0.40f), attacker == 1, timeSec, 0f, hitAge, timeSec - enemyHitTime)
-                BattleUnit(heroBattle, heroAtk, heroBattle, victoryProgress,
-                    xAt(0.54f), yAt(0.175f), xAt(0.44f), attacker == 0, timeSec, 1f, hitAge, timeSec - enemyHitTime)
-                // 이름·전후방 표지: 합성 미리보기처럼 머리 위에 둔다. 개별 체력은
-                // 데이터가 없어(아군 체력은 공용 풀) 가짜 바를 그리지 않는다.
+                val partyBitmaps = listOf(purpleBattle, mintBattle, pinkBattle, assets.mungchiBattle,
+                    assets.tteokBattle, assets.ghostBattle, assets.reaperBattle, assets.gumihoBattle,
+                    assets.jangseungBattle, assets.danwooBattle)
+                // 옛 공격 영상 프레임은 웃는 춤 자세라 쓰지 않는다. 새 전투 자세
+                // 스프라이트로 돌진(위쪽 적 방향)만 얹어 표정·자세 일관성을 지킨다.
+                BattleUnit(partyBitmaps[effectiveParty[1]], listOf(partyBitmaps[effectiveParty[1]], partyBitmaps[effectiveParty[1]]),
+                    partyBitmaps[effectiveParty[1]], victoryProgress,
+                    xAt(0.03f), yAt(0.335f), xAt(0.40f), attacker == 2, timeSec, 2.1f, hitAge, timeSec - enemyHitTime)
+                BattleUnit(partyBitmaps[effectiveParty[2]], listOf(partyBitmaps[effectiveParty[2]], partyBitmaps[effectiveParty[2]]),
+                    partyBitmaps[effectiveParty[2]], victoryProgress,
+                    xAt(0.60f), yAt(0.335f), xAt(0.40f), attacker == 3, timeSec, 4.2f, hitAge, timeSec - enemyHitTime)
+                BattleUnit(partyBitmaps[effectiveParty[0]], listOf(partyBitmaps[effectiveParty[0]], partyBitmaps[effectiveParty[0]]),
+                    partyBitmaps[effectiveParty[0]], victoryProgress,
+                    xAt(0.06f), yAt(0.19f), xAt(0.46f), attacker == 1, timeSec, 0f, hitAge, timeSec - enemyHitTime)
+                BattleUnit(heroBattle, listOf(heroBattle, heroBattle), heroBattle, victoryProgress,
+                    xAt(0.52f), yAt(0.18f), xAt(0.50f), attacker == 0, timeSec, 1f, hitAge, timeSec - enemyHitTime)
                 listOf(
-                    Triple("초록 · 후방", 0.055f, 0.31f + 0.34f * screenW / screenH),
-                    Triple("하랑 · 후방", 0.615f, 0.31f + 0.34f * screenW / screenH),
-                    Triple("보라 · 전방", 0.095f, 0.185f + 0.40f * screenW / screenH),
-                    Triple("도연 · 전방", 0.575f, 0.175f + 0.44f * screenW / screenH)
+                    Triple("${partyNames[effectiveParty[1]]} · 후방", 0.045f, 0.335f + 0.40f * screenW / screenH),
+                    Triple("${partyNames[effectiveParty[2]]} · 후방", 0.615f, 0.335f + 0.40f * screenW / screenH),
+                    Triple("${partyNames[effectiveParty[0]]} · 전방", 0.075f, 0.19f + 0.46f * screenW / screenH),
+                    Triple("도연 · 전방", 0.555f, 0.18f + 0.50f * screenW / screenH)
                 ).forEach { (label, xf, topF) ->
-                    Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                    Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold,
                         maxLines = 1, softWrap = false,
                         modifier = Modifier.align(Alignment.BottomStart)
                             .offset(x = xAt(xf).dp, y = (-yAt(topF) - 2).dp)
@@ -2237,9 +2693,9 @@ private fun StageScreen() {
                 // 적 3체: 뒷줄 2체 먼저, 앞 적 나중에. 구간 HP가 0이면 사라진다.
                 // 뒷줄 좌우 2체(구간1 왼쪽, 구간0=보스 자리 오른쪽), 앞 적(구간2) 중앙.
                 val enemySlots = listOf(
-                    Triple(0.02f, 0.62f, 0.42f) to 0,
-                    Triple(0.50f, 0.62f, 0.42f) to 1,
-                    Triple(0.26f, 0.50f, 0.50f) to 2
+                    Triple(0.04f, 0.63f, 0.38f) to 0,
+                    Triple(0.52f, 0.63f, 0.38f) to 1,
+                    Triple(0.27f, 0.515f, 0.46f) to 2
                 )
                 val slotTints = listOf(enemyColor, Color(0xFF5AC8FF), Color(0xFF8A6CFF))
                 for ((pos, segIdx) in enemySlots) {
@@ -2390,7 +2846,7 @@ private fun StageScreen() {
                     Text(skillLabel, color = Color(0xFF1E0A28), fontSize = 15.sp,
                         fontWeight = FontWeight.Bold, maxLines = 1,
                         modifier = Modifier.align(Alignment.TopCenter)
-                            .offset(y = yAt(0.12f).dp)
+                            .offset(y = yAt(0.46f).dp)
                             .graphicsLayer {
                                 alpha = if (skillAge < 0.6f) 1f else 1f - (skillAge - 0.6f) / 0.3f
                                 translationY = -skillAge * 34f
@@ -2423,11 +2879,11 @@ private fun StageScreen() {
                 // 하단: 대표 스킬 4개+울림 폭발 한 줄, 그 아래 아군 체력·울림 게이지 바.
                 Row(Modifier.align(Alignment.BottomStart)
                     .padding(start = 10.dp, bottom = 84.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     skillDefs.forEachIndexed { index, (who, skill, color) ->
                         val remain = skillReadyAt[index] - timeSec
                         val ready = remain <= 0f && !victory && !defeated && enemyHp > 0
-                        Box(Modifier.size(56.dp).clip(RoundedCornerShape(50))
+                        Box(Modifier.size(62.dp).clip(RoundedCornerShape(50))
                             .background(if (ready) Color(0xFF1B1035) else Color(0xFF1B1035).copy(alpha = 0.55f))
                             .border(3.dp, if (ready) color else color.copy(alpha = 0.35f), RoundedCornerShape(50))
                             .clickable { castSkill(index) },
@@ -3032,10 +3488,10 @@ private fun loadBattleAssets(context: Context): BattleAssets = BattleAssets(
     // 주인공·동료 공격 모두 마젠타 루프 영상에서 추출한 16프레임이다.
     // 동료 프레임은 몸 높이를 캔버스의 85~89%로 맞춰 전투 스프라이트와
     // 크기 점프가 없게 크롭했다 (extract_companion_atk.py).
-    heroAtk = (0..15).map { GameAssets.loadBitmap(context, "hero_atk_$it.b64") },
-    purpleAtk = (0 until COMPANION_ATK_FRAMES).map { GameAssets.loadBitmap(context, "purple_atk_$it.b64") },
-    mintAtk = (0 until COMPANION_ATK_FRAMES).map { GameAssets.loadBitmap(context, "mint_atk_$it.b64") },
-    pinkAtk = (0 until COMPANION_ATK_FRAMES).map { GameAssets.loadBitmap(context, "pink_atk_$it.b64") }
+    heroAtk = emptyList(), // 옛 웃는 공격 프레임 미사용(v0.70 전투 자세 일관성)
+    purpleAtk = emptyList(), // 옛 웃는 공격 프레임 미사용(v0.70 전투 자세 일관성)
+    mintAtk = emptyList(), // 옛 웃는 공격 프레임 미사용(v0.70 전투 자세 일관성)
+    pinkAtk = emptyList(), // 옛 웃는 공격 프레임 미사용(v0.70 전투 자세 일관성)
 )
 
 @Composable
@@ -3074,7 +3530,7 @@ private fun BattleUnit(bitmap: ImageBitmap, atkFrames: List<ImageBitmap>, frontB
         hitAge in 0.12f..0.38f -> atkFrames[1]
         else -> bitmap
     }
-    val strikeX = (strike * 46f).toInt()
+    val strikeX = (strike * 14f).toInt()
     Box(Modifier.fillMaxSize()) {
         // 접지 그림자: 캐릭터가 떠 보이지 않게 발밑에 타원을 깐다
         Box(Modifier.align(Alignment.BottomStart)
@@ -3104,7 +3560,7 @@ private fun BattleUnit(bitmap: ImageBitmap, atkFrames: List<ImageBitmap>, frontB
                         // 돌진은 오른쪽 적 진영을 향해 가로로: 오른쪽 + 살짝 위쪽
                         // 승리 포즈에서는 제자리에서 살짝 뛰는 환호만 얹는다.
                         // 대기 영상 프레임이 있으면 호흡이 영상 안에 있어 코드 bob을 끈다
-                        translationY = (if (idleVideo) 0f else sin(timeSec * 6.28f + phase) * 6f) - strike * 10f -
+                        translationY = (if (idleVideo) 0f else sin(timeSec * 6.28f + phase) * 4f) - strike * 42f -
                             victoryProgress * kotlin.math.abs(sin(timeSec * 9.42f + phase)) * 10f
                         // 적 반격을 맞은 순간 좌우로 흔들린다(전체 피격이라 네 명 공통)
                         translationX = if (hurtAge in 0f..0.28f) sin(hurtAge * 70f) * 6f * (1f - hurtAge / 0.28f) else 0f
