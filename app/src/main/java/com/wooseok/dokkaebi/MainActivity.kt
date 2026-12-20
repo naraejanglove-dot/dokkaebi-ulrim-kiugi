@@ -7,7 +7,9 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -52,7 +54,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -82,6 +86,9 @@ import kotlin.math.sin
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 상태·내비게이션 바 뒤까지 배경을 채운다(검은 여백 제거).
+        // 버튼·HUD는 각 화면이 인셋 패딩으로 바를 피한다.
+        enableEdgeToEdge()
         setContent {
             // 기기 글자 크기(접근성 확대)가 크면 이름표·버튼 글자가 화면을
             // 덮고 잘린다(실기기 영상). 게임 UI는 글자 배율을 1.0으로 고정해
@@ -230,6 +237,12 @@ private fun StageScreen() {
     // 서로 어긋나지 않는다. 예전에는 데미지 숫자가 고정 표시되고 적 반응이 없어 타격감이 없었다.
     var hitTime by remember { mutableFloatStateOf(-10f) }
     var attacker by remember { mutableIntStateOf(-1) } // -1 = 돌진 중인 아군 없음(구슬 개입 등)
+    // 공격 모션 시작 시각(준비 자세부터). 타격(hitTime)은 모션 시작 +0.38초에
+    // 필살기 자세가 정점에 닿는 순간과 맞춘다. attackUlt면 필살기 자세를 오래 유지한다.
+    var attackStart by remember { mutableFloatStateOf(-10f) }
+    var attackUlt by remember { mutableStateOf(false) }
+    var enemyAttackerSeg by remember { mutableIntStateOf(-1) } // 반격 중인 적 구간(-1 없음)
+    var enemyAttackStart by remember { mutableFloatStateOf(-10f) }
     var materials by remember { mutableIntStateOf(prefs.getInt("materials", 0)) }
     var heroLevel by remember { mutableIntStateOf(prefs.getInt("hero_level", 15)) } // 던전 재료로 올리는 실제 성장 수치
     // 동료 레벨도 실제 수치다. 무대 팬심으로 올려서 그 동료가 때릴 때 데미지에 반영한다.
@@ -887,13 +900,15 @@ private fun StageScreen() {
         if (!inBattle || !battleReady) return@LaunchedEffect
         var turn = 0
         while (inBattle) {
-            delay(900)
+            delay(520) // + 준비 모션 380ms = 기존 턴 주기 900ms 유지
             if (victory || defeated) continue // 승리 포즈·전멸 연출 동안 전투 정지
             turn += 1
             // 보스(7방)만 음파 울림 공격: 울림 게이지를 깎아 개입 타이밍을 흔든다
             if (room >= 7 && turn % 3 == 0) {
                 bossSonic = true
                 bossSonicTime = timeSec
+                enemyAttackerSeg = 0
+                enemyAttackStart = timeSec
                 Sfx.boss()
                 battleGauge = maxOf(0, battleGauge - 25)
                 notice = "보스 음파 울림! 울림 게이지 -25%"
@@ -903,6 +918,10 @@ private fun StageScreen() {
             }
             if (enemyHp <= 0) continue // 승리 처리는 아래 LaunchedEffect가 맡는다
             attacker = turn % 4
+            attackStart = timeSec
+            attackUlt = false
+            delay(380) // 준비->중간->필살기 자세가 정점에 닿을 때 데미지가 들어간다
+            if (!inBattle || victory || defeated || enemyHp <= 0) continue
             // 치명타를 공격자 주기와 같은 4로 잡으면 주인공 턴에만 치명타가 뜬다(동료는 영원히 없음).
             // 5턴 주기로 어긋나게 둬 네 명 모두 돌아가며 치명타를 낸다.
             val crit = turn % 5 == 3
@@ -977,6 +996,16 @@ private fun StageScreen() {
                 var enemyDmg = (45 + room * 20) * (100 + dungeonClears * 20) / 100 // 단계마다 반격 +20%
                 if (mungchiJoined) enemyDmg = enemyDmg * 85 / 100 // 뭉치 방패: 반격 피해 -15%
                 enemyDmg = enemyDmg * gachaCounterPercent / 100 // 달빛 도깨비 패시브
+                // 앞 적부터 구간이 비므로 남은 HP 비율로 반격할 적을 고른다.
+                val hpFrac = enemyHp.toFloat() / enemyMaxHp(room)
+                enemyAttackerSeg = when {
+                    hpFrac > 2f / 3f -> 2
+                    hpFrac > 1f / 3f -> 1
+                    else -> 0
+                }
+                enemyAttackStart = timeSec
+                delay(300) // 적 공격 자세가 정점에 닿을 때 아군이 맞는다
+                if (!inBattle || victory || defeated) continue
                 lastEnemyDamage = enemyDmg
                 enemyHitTime = timeSec
                 partyHp = maxOf(0, partyHp - enemyDmg)
@@ -1088,6 +1117,9 @@ private fun StageScreen() {
         lastEnemyDamage = 0
         skillReadyAt = List(4) { 0f }
         attacker = -1
+        attackStart = -10f
+        enemyAttackerSeg = -1
+        enemyAttackStart = -10f
         bossSonic = false
         roomFade = 0f
         victory = false
@@ -1460,7 +1492,7 @@ private fun StageScreen() {
                         },
                     color = Color(0xFFE6DEFF), fontSize = 14.sp, textAlign = TextAlign.Center
                 )
-                Text("앱을 닫아도 팬심·재료·레벨은 저장돼 · v0.71",
+                Text("앱을 닫아도 팬심·재료·레벨은 저장돼 · v0.72",
                     color = Color(0xFFBEB4DC), fontSize = 12.sp)
                 Text("📖 오프닝 다시 보기", color = Color(0xFF9BE8C8), fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
@@ -2090,10 +2122,15 @@ private fun StageScreen() {
             val kingBattle = assets.kingBattle
             // 스토리 동료 전투 스프라이트는 v0.66 4인 고정 대형에서 표시하지
             // 않으므로 여기서 풀지 않는다(에셋 로드 자체는 기존 그대로).
-            val heroAtk = assets.heroAtk
-            val purpleAtk = assets.purpleAtk
-            val mintAtk = assets.mintAtk
-            val pinkAtk = assets.pinkAtk
+            // 공격 모션 시퀀스(기본 1번 -> 준비 -> 중간 -> 필살기 2번).
+            // 시작 동료 3명만 시퀀스가 있고, 나머지 편성 동료는 단일 스프라이트에
+            // 준비-돌진-복귀 곡선만 얹는다(BattleUnit 폴백).
+            val motionSeqs = mapOf(
+                0 to listOf(purpleBattle) + assets.purpleMotion,
+                1 to listOf(mintBattle) + assets.mintMotion,
+                2 to listOf(pinkBattle) + assets.pinkMotion
+            )
+            val heroSeq = listOf(heroBattle) + assets.heroMotion
             // 전투 한 화면 재설계(우석 결정 2026-12-20 17:00 세로 통일): 세로형,
             // 파티 총 4명 고정(도연 필수+보라·초록·하랑, 전방2/후방2), 적 3체,
             // 무대 동작과 전투 동작 분리. 합류한 스토리·뽑기 동료는 전투 화면에
@@ -2146,42 +2183,51 @@ private fun StageScreen() {
                     if (i == index) timeSec + skillCooldowns[index] else v
                 }
                 attacker = index
+                attackStart = timeSec
+                attackUlt = true
                 lastCrit = false
                 Sfx.orb()
-                skillLabel = "${skillDefs[index].first} · ${skillDefs[index].second}!"
-                skillTime = timeSec
-                when {
-                    index == 0 -> {
-                        val dmg = (if (questDone) 360 else 300) * atkPercent / 100 *
-                            equipPercent / 100 * gachaAtkPercent / 100
-                        lastDamage = dmg; hitTime = timeSec; enemyHp -= dmg
-                        battleGauge = minOf(100, battleGauge + 6)
-                        notice = "도연 울림 파동! $dmg"
+                // 준비->중간->필살기 자세가 정점에 닿는 순간(0.38초)에 효과를 적용한다.
+                // 그 사이 승리·전멸·나가기가 되면 효과를 버린다(쿨다운은 이미 소모).
+                preloadScope.launch {
+                    delay(380)
+                    if (!inBattle || victory || defeated || enemyHp <= 0) return@launch
+                    skillLabel = "${skillDefs[index].first} · ${skillDefs[index].second}!"
+                    skillTime = timeSec
+                    when {
+                        index == 0 -> {
+                            val dmg = (if (questDone) 360 else 300) * atkPercent / 100 *
+                                equipPercent / 100 * gachaAtkPercent / 100
+                            lastDamage = dmg; hitTime = timeSec; enemyHp -= dmg
+                            battleGauge = minOf(100, battleGauge + 6)
+                            notice = "도연 울림 파동! $dmg"
+                        }
+                        isGauge -> {
+                            val dmg = 240 * atkPercent / 100 * gachaAtkPercent / 100
+                            lastDamage = dmg; hitTime = timeSec; enemyHp -= dmg
+                            battleGauge = minOf(100, battleGauge + 25)
+                            notice = "${skillDefs[index].first} ${skillDefs[index].second}! $dmg · 울림 게이지 +25%"
+                        }
+                        isHeal -> {
+                            val heal = partyMaxHp * 8 / 100
+                            partyHp = minOf(partyMaxHp, partyHp + heal)
+                            battleGauge = minOf(100, battleGauge + 6)
+                            notice = "${skillDefs[index].first} ${skillDefs[index].second}! 아군 체력 +$heal"
+                        }
+                        else -> {
+                            val dmg = 520 * atkPercent / 100 * equipPercent / 100 * gachaAtkPercent / 100
+                            lastDamage = dmg; hitTime = timeSec; enemyHp -= dmg
+                            battleGauge = minOf(100, battleGauge + 8)
+                            notice = "${skillDefs[index].first} ${skillDefs[index].second}! $dmg"
+                        }
                     }
-                    isGauge -> {
-                        val dmg = 240 * atkPercent / 100 * gachaAtkPercent / 100
-                        lastDamage = dmg; hitTime = timeSec; enemyHp -= dmg
-                        battleGauge = minOf(100, battleGauge + 25)
-                        notice = "${skillDefs[index].first} ${skillDefs[index].second}! $dmg · 울림 게이지 +25%"
-                    }
-                    isHeal -> {
-                        val heal = partyMaxHp * 8 / 100
-                        partyHp = minOf(partyMaxHp, partyHp + heal)
-                        battleGauge = minOf(100, battleGauge + 6)
-                        notice = "${skillDefs[index].first} ${skillDefs[index].second}! 아군 체력 +$heal"
-                    }
-                    else -> {
-                        val dmg = 520 * atkPercent / 100 * equipPercent / 100 * gachaAtkPercent / 100
-                        lastDamage = dmg; hitTime = timeSec; enemyHp -= dmg
-                        battleGauge = minOf(100, battleGauge + 8)
-                        notice = "${skillDefs[index].first} ${skillDefs[index].second}! $dmg"
-                    }
+                    if (!isHeal) Sfx.hit(false)
                 }
             }
             Box(Modifier.fillMaxSize().background(Color(0xFF0D0620))) {
               Image(bitmap = battleBg, contentDescription = null,
                     modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
-                    colorFilter = ColorFilter.tint(stageColor.copy(alpha = 0.30f), BlendMode.SrcAtop))
+                    colorFilter = ColorFilter.tint(stageColor.copy(alpha = 0.16f), BlendMode.SrcAtop))
               // 세로 화면 안전 영역(상태·내비게이션 바) 안쪽에서만 배치한다.
               BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars)) {
                 val screenW = maxWidth.value
@@ -2232,19 +2278,20 @@ private fun StageScreen() {
                 val partyBitmaps = listOf(purpleBattle, mintBattle, pinkBattle, assets.mungchiBattle,
                     assets.tteokBattle, assets.ghostBattle, assets.reaperBattle, assets.gumihoBattle,
                     assets.jangseungBattle, assets.danwooBattle) + assets.gachaBattle
-                // 옛 공격 영상 프레임은 웃는 춤 자세라 쓰지 않는다. 새 전투 자세
-                // 스프라이트로 돌진(위쪽 적 방향)만 얹어 표정·자세 일관성을 지킨다.
-                BattleUnit(partyBitmaps[effectiveParty[1]], listOf(partyBitmaps[effectiveParty[1]], partyBitmaps[effectiveParty[1]]),
+                // 공격 모션: 시안 1번(기본 진지)에서 준비·중간 프레임을 거쳐
+                // 2번(필살기)까지 표정·자세가 이어지고, 역순으로 돌아온다.
+                val attackAge = timeSec - attackStart
+                BattleUnit(partyBitmaps[effectiveParty[1]], motionSeqs[effectiveParty[1]] ?: listOf(partyBitmaps[effectiveParty[1]]),
                     partyBitmaps[effectiveParty[1]], victoryProgress,
-                    xAt(0.03f), yAt(0.335f), xAt(0.40f), attacker == 2, timeSec, 2.1f, hitAge, timeSec - enemyHitTime)
-                BattleUnit(partyBitmaps[effectiveParty[2]], listOf(partyBitmaps[effectiveParty[2]], partyBitmaps[effectiveParty[2]]),
+                    xAt(0.03f), yAt(0.335f), xAt(0.40f), attacker == 2, timeSec, 2.1f, attackAge, timeSec - enemyHitTime, attackUlt)
+                BattleUnit(partyBitmaps[effectiveParty[2]], motionSeqs[effectiveParty[2]] ?: listOf(partyBitmaps[effectiveParty[2]]),
                     partyBitmaps[effectiveParty[2]], victoryProgress,
-                    xAt(0.60f), yAt(0.335f), xAt(0.40f), attacker == 3, timeSec, 4.2f, hitAge, timeSec - enemyHitTime)
-                BattleUnit(partyBitmaps[effectiveParty[0]], listOf(partyBitmaps[effectiveParty[0]], partyBitmaps[effectiveParty[0]]),
+                    xAt(0.60f), yAt(0.335f), xAt(0.40f), attacker == 3, timeSec, 4.2f, attackAge, timeSec - enemyHitTime, attackUlt)
+                BattleUnit(partyBitmaps[effectiveParty[0]], motionSeqs[effectiveParty[0]] ?: listOf(partyBitmaps[effectiveParty[0]]),
                     partyBitmaps[effectiveParty[0]], victoryProgress,
-                    xAt(0.06f), yAt(0.19f), xAt(0.46f), attacker == 1, timeSec, 0f, hitAge, timeSec - enemyHitTime)
-                BattleUnit(heroBattle, listOf(heroBattle, heroBattle), heroBattle, victoryProgress,
-                    xAt(0.52f), yAt(0.18f), xAt(0.50f), attacker == 0, timeSec, 1f, hitAge, timeSec - enemyHitTime)
+                    xAt(0.06f), yAt(0.19f), xAt(0.46f), attacker == 1, timeSec, 0f, attackAge, timeSec - enemyHitTime, attackUlt)
+                BattleUnit(heroBattle, heroSeq, heroBattle, victoryProgress,
+                    xAt(0.52f), yAt(0.18f), xAt(0.50f), attacker == 0, timeSec, 1f, attackAge, timeSec - enemyHitTime, attackUlt)
                 listOf(
                     Triple("${partyNames[effectiveParty[1]]} · 후방", 0.045f, 0.335f + 0.40f * screenW / screenH),
                     Triple("${partyNames[effectiveParty[2]]} · 후방", 0.615f, 0.335f + 0.40f * screenW / screenH),
@@ -2325,37 +2372,48 @@ private fun StageScreen() {
                                         (if (segIdx == targetSeg) hitDecay else 0f) * 0.1f)))
                                 val slotHitDecay = if (segIdx == targetSeg) hitDecay else 0f
                                 // 적 3종 외형 차별화: 앞 거한·뒤 망령/궁수, 보스 자리는 거한(왕전은 도깨비왕).
-                                val enemyBitmap = when {
-                                    isBossSlot -> assets.enemyVariants[0]
-                                    else -> listOf(assets.enemyVariants[2], assets.enemyVariants[1], assets.enemyVariants[0])[segIdx]
+                                val variantIdx = when {
+                                    isBossSlot -> 0
+                                    else -> listOf(2, 1, 0)[segIdx]
                                 }
+                                val enemyBitmap = assets.enemyVariants[variantIdx]
                                 val enemyBreath = 1f + 0.014f * sin(timeSec * 2.3f + segIdx * 1.7f)
                                 val enemyHitFilter = if (segIdx == targetSeg && hitFresh) ColorFilter.tint(
-                                    Color.White.copy(alpha = hitDecay * 0.35f), BlendMode.SrcAtop
+                                    Color.White.copy(alpha = hitDecay * 0.45f), BlendMode.SrcAtop
                                 ) else if (isKing && segIdx == 0) null
                                 else ColorFilter.tint(slotTints[segIdx].copy(alpha = 0.08f), BlendMode.SrcAtop)
-                                if (isKing && segIdx == 0) {
-                                    val kingBreath = 1f + 0.012f * sin(timeSec * 2.1f)
-                                    Image(bitmap = kingBattle, contentDescription = enemyName,
+                                // 공격 자세: 반격 시작 0.3초에 정점(아군 피격 순간), 이후 복귀.
+                                val enemyAttackAge = timeSec - enemyAttackStart
+                                val atkPos = if (segIdx == enemyAttackerSeg && enemyAttackAge in 0f..0.85f)
+                                    keyLerp(enemyAttackAge, listOf(0f to 0f, 0.3f to 1f, 0.5f to 1f, 0.82f to 0f))
+                                else 0f
+                                // 피격 자세: 맞는 순간 빠르게 들어가고 천천히 풀린다.
+                                val hitPos = if (segIdx == targetSeg && hitAge in 0f..0.55f)
+                                    keyLerp(hitAge, listOf(0f to 0f, 0.07f to 1f, 0.34f to 1f, 0.55f to 0f))
+                                else 0f
+                                val enemyLayers: List<Pair<ImageBitmap, Float>> = when {
+                                    isKing && segIdx == 0 -> listOf(kingBattle to 1f)
+                                    hitPos > 0f -> listOf(enemyBitmap to 1f, assets.enemyHit[variantIdx] to hitPos)
+                                    atkPos > 0f -> listOf(enemyBitmap to 1f, assets.enemyAtk[variantIdx] to atkPos)
+                                    else -> listOf(enemyBitmap to 1f)
+                                }
+                                // 이동 곡선: 공격은 뒤로 젖혔다가 아군 쪽(아래)으로 내리꽂고,
+                                // 피격은 위·옆으로 밀렸다가 돌아온다. 도깨비왕도 같은 곡선을 탄다.
+                                val lungeY = if (segIdx == enemyAttackerSeg && enemyAttackAge in 0f..0.85f)
+                                    keyLerp(enemyAttackAge, listOf(0f to 0f, 0.18f to -10f, 0.32f to 30f, 0.5f to 30f, 0.82f to 0f))
+                                else 0f
+                                val knockX = slotHitDecay * 14f + if (slotHitDecay > 0f) sin(hitAge * 70f) * 5f * slotHitDecay else 0f
+                                for ((bmp, a) in enemyLayers) {
+                                    Image(bitmap = bmp, contentDescription = enemyName,
                                         modifier = Modifier.height(eSize.dp).width(eWidth.dp).padding(bottom = 5.dp)
                                             .graphicsLayer {
+                                                alpha = a
                                                 transformOrigin = TransformOrigin(0.5f, 1f)
-                                                translationY = -slotHitDecay * 5f
-                                                translationX = sin(hitAge * 70f) * 7f * slotHitDecay + slotHitDecay * 10f
-                                                scaleY = kingBreath * (1f - slotHitDecay * 0.07f)
-                                                scaleX = (2f - kingBreath) * (1f + slotHitDecay * 0.05f)
-                                            },
-                                        colorFilter = enemyHitFilter, contentScale = ContentScale.Fit)
-                                } else {
-                                    Image(bitmap = enemyBitmap,
-                                        contentDescription = enemyName,
-                                        modifier = Modifier.height(eSize.dp).width(eWidth.dp).padding(bottom = 5.dp)
-                                            .graphicsLayer {
-                                                transformOrigin = TransformOrigin(0.5f, 1f)
-                                                translationY = -slotHitDecay * 5f
-                                                translationX = sin(hitAge * 70f) * 7f * slotHitDecay + slotHitDecay * 10f
-                                                scaleY = enemyBreath * (1f - slotHitDecay * 0.07f)
-                                                scaleX = (2f - enemyBreath) * (1f + slotHitDecay * 0.05f)
+                                                translationY = lungeY - slotHitDecay * 8f
+                                                translationX = knockX
+                                                rotationZ = atkPos * -3f + hitPos * 4f
+                                                scaleY = enemyBreath * (1f - slotHitDecay * 0.07f) * (1f + atkPos * 0.04f)
+                                                scaleX = (2f - enemyBreath) * (1f + slotHitDecay * 0.05f) * (1f + atkPos * 0.04f)
                                             },
                                         colorFilter = enemyHitFilter, contentScale = ContentScale.Fit)
                                 }
@@ -2433,24 +2491,96 @@ private fun StageScreen() {
                                 .padding(horizontal = 12.dp, vertical = 5.dp))
                     }
                 }
-                // 하단: 대표 스킬 4개+울림 폭발 한 줄, 그 아래 아군 체력·울림 게이지 바.
+                // 하단: 왼쪽 울림 폭발 원형 게이지 버튼 + 대표 스킬 4개 네모 얼굴 카드
+                // (기획서 전투 화면 방향 참고). 그 아래 체력·게이지 바.
+                val burstSize = 94
+                val skillBtnW = ((screenW - burstSize - 38f) / 4f).coerceIn(58f, 76f).toInt()
                 Row(Modifier.align(Alignment.BottomStart)
-                    .padding(start = 10.dp, bottom = 84.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    .padding(start = 8.dp, bottom = 66.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.Bottom) {
+                    val burstReady = battleGauge >= 100 && !victory && !defeated && enemyHp > 0
+                    val burstPulse = if (burstReady) 1f + 0.04f * sin(timeSec * 6.28f) else 1f
+                    Box(Modifier.size(burstSize.dp)
+                        .graphicsLayer { scaleX = burstPulse; scaleY = burstPulse }
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0xFF140A32).copy(alpha = 0.88f))
+                        .clickable {
+                            if (victory || defeated || enemyHp <= 0) {
+                                // 승리 포즈·전멸 중에는 게이지를 쓰지 않는다
+                            } else if (battleGauge >= 100) {
+                                val dmg = 1500 * atkPercent / 100 * burstPercent / 100 *
+                                    equipPercent / 100 * gachaAtkPercent / 100
+                                attacker = 0; attackStart = timeSec; attackUlt = true; lastCrit = false
+                                Sfx.burst()
+                                battleGauge = 0
+                                notice = "울림 폭발!"
+                                preloadScope.launch {
+                                    delay(380) // 필살기 자세 정점에서 폭발 데미지
+                                    if (!inBattle || victory || defeated || enemyHp <= 0) return@launch
+                                    lastDamage = dmg; hitTime = timeSec; enemyHp -= dmg
+                                    Sfx.hit(true)
+                                    notice = "울림 폭발! $dmg"
+                                }
+                            } else notice = "울림 게이지를 100%까지 채워봐"
+                        },
+                        contentAlignment = Alignment.Center) {
+                        Canvas(Modifier.fillMaxSize()) {
+                            val stroke = size.minDimension * 0.055f
+                            val inset = stroke / 2 + 2f
+                            // 바탕 링 + 게이지만큼 차오르는 발광 링
+                            drawArc(Color(0xFF3A2A6E), -90f, 360f, false,
+                                topLeft = Offset(inset, inset),
+                                size = androidx.compose.ui.geometry.Size(size.width - inset * 2, size.height - inset * 2),
+                                style = Stroke(width = stroke))
+                            drawArc(if (burstReady) Color(0xFF6CE8FF) else Color(0xFFB79CFF),
+                                -90f, 360f * battleGauge / 100f, false,
+                                topLeft = Offset(inset, inset),
+                                size = androidx.compose.ui.geometry.Size(size.width - inset * 2, size.height - inset * 2),
+                                style = Stroke(width = stroke))
+                            // 울림 파형
+                            val midY = size.height * 0.40f
+                            val amp = size.height * (if (burstReady) 0.13f else 0.07f)
+                            val wave = listOf(0f, 0.25f, -0.5f, 1f, -1f, 0.6f, -0.3f, 0.15f, 0f)
+                            for (i in 0 until wave.lastIndex) {
+                                drawLine(
+                                    if (burstReady) Color(0xFFFF9EC7) else Color(0xFF8A7AC8),
+                                    Offset(size.width * (0.22f + 0.56f * i / wave.lastIndex), midY - wave[i] * amp),
+                                    Offset(size.width * (0.22f + 0.56f * (i + 1) / wave.lastIndex), midY - wave[i + 1] * amp),
+                                    strokeWidth = stroke * 0.55f)
+                            }
+                        }
+                        Column(Modifier.padding(top = 34.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("울림 폭발", color = if (burstReady) Color.White else Color(0xFFBEB4DC),
+                                fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                            Text("$battleGauge%", color = if (burstReady) Color(0xFF6CE8FF) else Color(0xFFB79CFF),
+                                fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                        }
+                    }
                     skillDefs.forEachIndexed { index, (who, skill, color) ->
                         val remain = skillReadyAt[index] - timeSec
                         val ready = remain <= 0f && !victory && !defeated && enemyHp > 0
-                        Box(Modifier.size(62.dp).clip(RoundedCornerShape(50))
-                            .background(if (ready) Color(0xFF1B1035) else Color(0xFF1B1035).copy(alpha = 0.55f))
-                            .border(3.dp, if (ready) color else color.copy(alpha = 0.35f), RoundedCornerShape(50))
-                            .clickable { castSkill(index) },
-                            contentAlignment = Alignment.Center) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(who, color = Color.White, fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                                Text(if (remain > 0f) "${remain.toInt() + 1}초" else skill,
-                                    color = if (ready) color else Color(0xFFBEB4DC), fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                        val face = if (index == 0) assets.heroFace else assets.partyFaces[effectiveParty[index - 1]]
+                        Box(Modifier.width(skillBtnW.dp).height((skillBtnW + 14).dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFF1B1035))
+                            .border(3.dp, if (ready) color else color.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                            .clickable { castSkill(index) }) {
+                            Column {
+                                Image(bitmap = face, contentDescription = who,
+                                    modifier = Modifier.fillMaxWidth().height((skillBtnW - 16).dp)
+                                        .graphicsLayer { alpha = if (ready) 1f else 0.45f },
+                                    contentScale = ContentScale.Crop)
+                                Column(Modifier.fillMaxWidth()
+                                    .background(if (ready) Color(0xFF1B1035) else Color(0xFF1B1035).copy(alpha = 0.55f))
+                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(who, color = Color.White, fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                    Text(if (remain > 0f) "${remain.toInt() + 1}초" else skill,
+                                        color = if (ready) color else Color(0xFFBEB4DC), fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                }
                             }
                         }
                     }
@@ -2483,32 +2613,6 @@ private fun StageScreen() {
                         }
                         Spacer(Modifier.width(6.dp))
                         Text("$battleGauge%", color = Color.White, fontSize = 12.sp, maxLines = 1)
-                    }
-                }
-                // 하단 오른쪽: 울림 폭발(게이지 100%에서 직접 발동)
-                Box(Modifier.align(Alignment.BottomEnd)
-                    .padding(end = 10.dp, bottom = 74.dp)
-                    .size(68.dp).clip(RoundedCornerShape(50))
-                    .background(if (battleGauge >= 100) Color(0xFF7A1FA2) else Color(0xFF1B1035).copy(alpha = 0.72f))
-                    .border(3.dp, if (battleGauge >= 100) Color(0xFFFFD25A) else Color(0xFF5A4A85),
-                        RoundedCornerShape(50))
-                    .clickable {
-                        if (victory || defeated || enemyHp <= 0) {
-                            // 승리 포즈·전멸 중에는 게이지를 쓰지 않는다
-                        } else if (battleGauge >= 100) {
-                            val dmg = 1500 * atkPercent / 100 * burstPercent / 100 *
-                                equipPercent / 100 * gachaAtkPercent / 100
-                            attacker = 0; lastCrit = false
-                            Sfx.burst()
-                            battleGauge = 0; lastDamage = dmg; hitTime = timeSec; enemyHp -= dmg
-                            notice = "울림 폭발! $dmg"
-                        } else notice = "울림 게이지를 100%까지 채워봐"
-                    }, contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("울림 폭발", color = Color.White, fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                        Text("$battleGauge%", color = Color(0xFFFFD25A), fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                     }
                 }
                 if (roomFade > 0f) {
@@ -2986,9 +3090,8 @@ private fun StageScreen() {
     }
 }
 
-// 동료 공격 프레임 수. 보라/초록/하랑 모두 마젠타 루프 영상에서 추출한
-// 16프레임(purple/mint/pink_atk_0..15.b64)을 쓴다.
-private const val COMPANION_ATK_FRAMES = 16
+// 공격 모션은 기본(1번)->준비->중간->필살기(2번) 4프레임 시퀀스를
+// 키프레임 곡선으로 크로스페이드해 잇는다(BattleUnit).
 
 // 전투 에셋 묶음. 시장 탭 첫 진입 때 한 번만 디코드해 StageScreen 상태에 캐시한다.
 private class BattleAssets(
@@ -3009,10 +3112,14 @@ private class BattleAssets(
     val enemyVariants: List<ImageBitmap>,
     val kingBattle: ImageBitmap,
     val mungchiIdle: List<ImageBitmap>,
-    val heroAtk: List<ImageBitmap>,
-    val purpleAtk: List<ImageBitmap>,
-    val mintAtk: List<ImageBitmap>,
-    val pinkAtk: List<ImageBitmap>
+    val heroMotion: List<ImageBitmap>,
+    val purpleMotion: List<ImageBitmap>,
+    val mintMotion: List<ImageBitmap>,
+    val pinkMotion: List<ImageBitmap>,
+    val enemyAtk: List<ImageBitmap>,
+    val enemyHit: List<ImageBitmap>,
+    val heroFace: ImageBitmap,
+    val partyFaces: List<ImageBitmap>
 )
 
 // 메인 스레드에서 부르면 안 된다(88장 디코드). 호출 쪽이 Dispatchers.IO로 감싼다.
@@ -3052,85 +3159,104 @@ private fun loadBattleAssets(context: Context): BattleAssets = BattleAssets(
     // 주인공·동료 공격 모두 마젠타 루프 영상에서 추출한 16프레임이다.
     // 동료 프레임은 몸 높이를 캔버스의 85~89%로 맞춰 전투 스프라이트와
     // 크기 점프가 없게 크롭했다 (extract_companion_atk.py).
-    heroAtk = emptyList(), // 옛 웃는 공격 프레임 미사용(v0.70 전투 자세 일관성)
-    purpleAtk = emptyList(), // 옛 웃는 공격 프레임 미사용(v0.70 전투 자세 일관성)
-    mintAtk = emptyList(), // 옛 웃는 공격 프레임 미사용(v0.70 전투 자세 일관성)
-    pinkAtk = emptyList(), // 옛 웃는 공격 프레임 미사용(v0.70 전투 자세 일관성)
+    // 공격 모션 중간·필살기 프레임(extract_attack_motion.py): 시안 1번(기본,
+    // *_battle.b64)에서 준비(1)·중간(2)을 거쳐 2번 필살기(3)까지 이어진다.
+    heroMotion = (1..3).map { GameAssets.loadBitmap(context, "hero_motion_$it.b64") },
+    purpleMotion = (1..3).map { GameAssets.loadBitmap(context, "purple_motion_$it.b64") },
+    mintMotion = (1..3).map { GameAssets.loadBitmap(context, "mint_motion_$it.b64") },
+    pinkMotion = (1..3).map { GameAssets.loadBitmap(context, "pink_motion_$it.b64") },
+    // 몬스터 3종 공격/피격 자세(거한·망령·궁수 순서 = enemyVariants와 동일)
+    enemyAtk = listOf("enemy_brute_atk.b64", "enemy_ghost_atk.b64", "enemy_archer_atk.b64")
+        .map { GameAssets.loadBitmap(context, it) },
+    enemyHit = listOf("enemy_brute_hit.b64", "enemy_ghost_hit.b64", "enemy_archer_hit.b64")
+        .map { GameAssets.loadBitmap(context, it) },
+    // 네모 스킬 버튼 얼굴 사진: 도연·보라·초록·하랑은 시안 프로필, 나머지는 초상 크롭
+    heroFace = GameAssets.loadBitmap(context, "hero_face.b64"),
+    partyFaces = (0..17).map { GameAssets.loadBitmap(context, "party_face_$it.b64") }
 )
 
-@Composable
-private fun BattleUnit(bitmap: ImageBitmap, atkFrames: List<ImageBitmap>, frontBitmap: ImageBitmap, victoryProgress: Float,
-                       xDp: Int, bottomDp: Int, sizeDp: Int,
-                       lunging: Boolean, timeSec: Float, phase: Float, hitAge: Float, hurtAge: Float = 99f,
-                       idleFrames: List<ImageBitmap> = emptyList()) {
-    // 돌진은 타격 순간에 나갔다가 0.45초 안에 제자리로 돌아오는 곡선이다.
-    // 예전에는 다음 턴(0.9초)까지 돌진 위치에 고정돼 있어 순간이동처럼 보였다.
-    // 그림자도 몸과 같은 양만큼 따라가야 발밑에서 떨어져 보이지 않는다.
-    val strike = if (lunging && hitAge in 0f..0.45f) sin(hitAge / 0.45f * 3.1416f) else 0f
-    // 공격 포즈 교체: 돌진 초반(0~0.12초)은 준비 포즈, 타격 구간(0.12~0.38초)은 타격 포즈,
-    // 그 외에는 대기 스프라이트. 포즈가 바뀌어야 공격이 1장으로 미끄러져 보이지 않는다.
-    // 영상 프레임(주인공 16장, 동료도 같은 규칙)이면 공격 턴 0.9초에 걸쳐 순서 재생하고
-    // 경계 직후 25%는 이전 프레임과 크로스페이드한다.
-    val atkVideo = lunging && atkFrames.size > 2 && hitAge in 0f..0.9f
-    // 영상 앞부분 3프레임은 대기 자세라 그대로 틀면 타격 포즈(5~7프레임)가
-    // 데미지 팝·적 피격 반응(0~0.28초)보다 늦게 온다. 3프레임부터 시작해
-    // 타격 순간이 팝과 겹치게 한다.
-    val atkPos = if (atkVideo) 3f + hitAge / 0.9f * (atkFrames.size - 3) else 0f
-    val atkIndex = atkPos.toInt().coerceIn(0, atkFrames.lastIndex)
-    val atkPrev = (atkIndex + atkFrames.size - 1) % atkFrames.size
-    val atkFade = if (atkVideo) ((atkPos % 1f) / 0.25f).coerceIn(0f, 1f) else 1f
-    // 대기 영상 프레임(뭉치): 3초 사이클 순서 재생 + 경계 크로스페이드.
-    // phase를 오프셋으로 써서 다른 아군 움직임과 박자가 겹치지 않게 한다.
-    val idleVideo = !lunging && idleFrames.size > 2
-    val idlePos = if (idleVideo) ((timeSec + phase) % 3f) / 3f * idleFrames.size else 0f
-    val idleIndex = idlePos.toInt().coerceIn(0, maxOf(idleFrames.lastIndex, 0))
-    val idlePrev = if (idleFrames.isEmpty()) 0 else (idleIndex + idleFrames.size - 1) % idleFrames.size
-    val idleFade = if (idleVideo) ((idlePos % 1f) / 0.25f).coerceIn(0f, 1f) else 1f
-    val pose = when {
-        idleVideo -> idleFrames[idleIndex]
-        !lunging -> bitmap
-        atkVideo -> atkFrames[atkIndex]
-        hitAge in 0f..0.12f -> atkFrames[0]
-        hitAge in 0.12f..0.38f -> atkFrames[1]
-        else -> bitmap
+// 키프레임 곡선: (시각, 값) 목록을 smoothstep으로 이어 모션이 뚝뚝 끊기지 않게 한다.
+private fun keyLerp(t: Float, keys: List<Pair<Float, Float>>): Float {
+    if (t <= keys.first().first) return keys.first().second
+    for (i in 1 until keys.size) {
+        val (t1, v1) = keys[i]
+        if (t <= t1) {
+            val (t0, v0) = keys[i - 1]
+            val f = if (t1 > t0) ((t - t0) / (t1 - t0)).coerceIn(0f, 1f) else 1f
+            val e = f * f * (3f - 2f * f)
+            return v0 + (v1 - v0) * e
+        }
     }
-    val strikeX = (strike * 14f).toInt()
+    return keys.last().second
+}
+
+@Composable
+private fun BattleUnit(bitmap: ImageBitmap, seq: List<ImageBitmap>, frontBitmap: ImageBitmap, victoryProgress: Float,
+                       xDp: Int, bottomDp: Int, sizeDp: Int,
+                       lunging: Boolean, timeSec: Float, phase: Float, attackAge: Float, hurtAge: Float = 99f,
+                       ult: Boolean = false) {
+    // 공격 모션: 기본(1번) -> 준비 -> 중간 -> 필살기(2번, 0.42초 정점·타격은 0.38초)
+    // -> 역순 복귀. 프레임 사이는 크로스페이드하고, 몸 이동도 같은 곡선으로
+    // 준비(웅크림) -> 돌진(위쪽 적 방향) -> 복귀를 잇는다.
+    // 시퀀스가 없는 동료(스토리·뽑기)는 단일 스프라이트에 이동 곡선만 얹는다.
+    val holdEnd = if (ult) 0.72f else 0.52f
+    val attacking = lunging && attackAge in 0f..(holdEnd + 0.38f)
+    val framePos = if (attacking && seq.size > 1) keyLerp(attackAge, listOf(
+        0f to 0f, 0.10f to 0f, 0.24f to 1f, 0.32f to 2f, 0.42f to 3f,
+        holdEnd to 3f, holdEnd + 0.13f to 2f, holdEnd + 0.25f to 1f, holdEnd + 0.38f to 0f
+    )) else 0f
+    val density = LocalDensity.current
+    fun dpPx(v: Float) = with(density) { v.dp.toPx() }
+    val lungeY = if (attacking) keyLerp(attackAge, listOf(
+        0f to 0f, 0.18f to 5f, 0.42f to -34f, holdEnd to -34f, holdEnd + 0.38f to 0f)) else 0f
+    val lungeX = if (attacking) keyLerp(attackAge, listOf(
+        0f to 0f, 0.18f to -4f, 0.42f to 10f, holdEnd to 10f, holdEnd + 0.38f to 0f)) else 0f
+    val atkScale = if (attacking) keyLerp(attackAge, listOf(
+        0f to 1f, 0.18f to 0.97f, 0.42f to 1.05f, holdEnd to 1.05f, holdEnd + 0.38f to 1f)) else 1f
+    val squashY = if (attacking) keyLerp(attackAge, listOf(
+        0f to 1f, 0.18f to 0.93f, 0.42f to 1.02f, holdEnd to 1f, holdEnd + 0.38f to 1f)) else 1f
+    val lean = if (attacking) keyLerp(attackAge, listOf(
+        0f to 0f, 0.18f to -2.5f, 0.42f to 3f, holdEnd to 2f, holdEnd + 0.38f to 0f)) else 0f
+    val hurtDecay = if (hurtAge in 0f..0.35f) 1f - hurtAge / 0.35f else 0f
+    val idleBob = if (attacking) 0f else sin(timeSec * 6.28f + phase) * 3f
     Box(Modifier.fillMaxSize()) {
-        // 접지 그림자: 캐릭터가 떠 보이지 않게 발밑에 타원을 깐다
+        // 접지 그림자: 돌진으로 몸이 떠오르면 그림자는 옅어지고 작아진다
+        val lift = (-lungeY / 34f).coerceIn(0f, 1f)
         Box(Modifier.align(Alignment.BottomStart)
-            .offset(x = (xDp + strikeX + sizeDp / 8).dp)
+            .offset(x = (xDp + lungeX.toInt() + sizeDp / 8).dp)
             .padding(bottom = (bottomDp - 4).dp)
             .width((sizeDp * 9 / 16).dp).height(13.dp)
+            .graphicsLayer { scaleX = 1f - lift * 0.25f; alpha = 1f - lift * 0.4f }
             .clip(RoundedCornerShape(50))
-            .background(Color.Black.copy(alpha = 0.38f - strike * 0.12f)))
-        // 전투 포즈와 정면 승리 포즈를 같은 상자에서 크로스페이드한다. 위치·크기 이동 없음.
+            .background(Color.Black.copy(alpha = 0.38f)))
+        val lo = framePos.toInt().coerceIn(0, seq.lastIndex)
+        val hi = (lo + 1).coerceAtMost(seq.lastIndex)
+        val frac = (framePos - lo).coerceIn(0f, 1f)
         val layers = when {
             victoryProgress > 0f ->
-                listOf(pose to 1f - victoryProgress, frontBitmap to victoryProgress)
-            atkVideo && atkFade < 1f && atkIndex > 0 ->
-                listOf(atkFrames[atkPrev] to 1f, pose to atkFade)
-            idleVideo && idleFade < 1f ->
-                listOf(idleFrames[idlePrev] to 1f, pose to idleFade)
-            else -> listOf(pose to 1f)
+                listOf(seq[lo] to 1f - victoryProgress, frontBitmap to victoryProgress)
+            frac > 0f && hi != lo -> listOf(seq[lo] to 1f, seq[hi] to frac)
+            else -> listOf(seq[lo] to 1f)
         }
         for ((bmp, a) in layers) {
             Image(bitmap = bmp, contentDescription = null,
                 modifier = Modifier.align(Alignment.BottomStart)
-                    .offset(x = (xDp + strikeX).dp)
+                    .offset(x = xDp.dp)
                     .padding(bottom = bottomDp.dp)
                     .height(sizeDp.dp).width((sizeDp * 3 / 4).dp)
                     .graphicsLayer {
                         alpha = a
-                        // 돌진은 오른쪽 적 진영을 향해 가로로: 오른쪽 + 살짝 위쪽
-                        // 승리 포즈에서는 제자리에서 살짝 뛰는 환호만 얹는다.
-                        // 대기 영상 프레임이 있으면 호흡이 영상 안에 있어 코드 bob을 끈다
-                        translationY = (if (idleVideo) 0f else sin(timeSec * 6.28f + phase) * 4f) - strike * 42f -
-                            victoryProgress * kotlin.math.abs(sin(timeSec * 9.42f + phase)) * 10f
-                        // 적 반격을 맞은 순간 좌우로 흔들린다(전체 피격이라 네 명 공통)
-                        translationX = if (hurtAge in 0f..0.28f) sin(hurtAge * 70f) * 6f * (1f - hurtAge / 0.28f) else 0f
-                        scaleX = 1f + strike * 0.05f
-                        scaleY = 1f + strike * 0.05f
+                        transformOrigin = TransformOrigin(0.5f, 1f)
+                        translationX = dpPx(lungeX) +
+                            if (hurtDecay > 0f) sin(hurtAge * 70f) * dpPx(5f) * hurtDecay else 0f
+                        translationY = dpPx(lungeY + idleBob) -
+                            victoryProgress * kotlin.math.abs(sin(timeSec * 9.42f + phase)) * dpPx(10f)
+                        rotationZ = lean + hurtDecay * -3f
+                        scaleX = atkScale * (1f + hurtDecay * 0.04f)
+                        scaleY = atkScale * squashY * (1f - hurtDecay * 0.05f)
                     },
+                colorFilter = if (hurtDecay > 0f) ColorFilter.tint(
+                    Color.White.copy(alpha = hurtDecay * 0.35f), BlendMode.SrcAtop) else null,
                 contentScale = ContentScale.Fit)
         }
     }

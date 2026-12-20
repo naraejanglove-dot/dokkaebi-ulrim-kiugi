@@ -12,8 +12,8 @@ android {
         applicationId = "com.wooseok.dokkaebi"
         minSdk = 26
         targetSdk = 36
-        versionCode = 71
-        versionName = "0.71-gacha-party-enemies"
+        versionCode = 72
+        versionName = "0.72-attack-motion"
     }
 
     buildTypes {
